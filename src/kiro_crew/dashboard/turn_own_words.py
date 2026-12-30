@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from kiro_crew.acp.kas_approve_for_me import check_reads_whole
+from kiro_crew.context_assembly.markers import _MULTIBYTE_TABLE
 from kiro_crew.dashboard.chat_delivery import CHAT_BANNER_META_KEY
 from kiro_crew.dashboard.chat_delivery_meta import KNOWLEDGE_ENVELOPE_META_KEY
 from kiro_crew.dashboard.chat_paste_meta import PASTES_META_KEY
+from kiro_crew.dashboard.chat_utils_injected_rows import TYPED_ONLY_META_KEY
 from kiro_crew.dashboard.deny_override import turn_is_owners
 from kiro_crew.prompt_segments import SOURCE_USER, SegmentedPrompt, segments_of
 from kiro_crew.reply_language import _MAX_JUDGED_CHARS, CODE_SPANS
@@ -55,8 +58,10 @@ def asked_words(turn: Any) -> str:
     """This turn's message, word for word, when all of it is the person's typing, or ``""``.
 
     For the check of Approve for me, which allows a dangerous call the person asked for, so
-    it is all or nothing: a line left out could be the one that says "not this". Only a
-    message whose sender holds the owner's turn rights (:func:`turn_is_owners`) counts. A
+    it is all or nothing: a line left out could be the one that says "not this". The composer
+    must have said that all of it is typing (``TYPED_ONLY_META_KEY``), so text from a source
+    nobody thought of does not count; the rest here holds even if it said so. Only a message
+    whose sender holds the owner's turn rights (:func:`turn_is_owners`) counts. A
     ``[`` (every marker Crew or the composer writes has one) or a quoted line gives nothing.
     A retry Crew runs of a message (after a rate limit, say) counts when its text is what
     :func:`with_asked_words` kept of the prompt before it.
@@ -78,12 +83,16 @@ def asked_words(turn: Any) -> str:
         or turn._prompt_depth
         or turn._attachments
         or turn.prompt_expanded
+        or turn.skill_expanded
     )
     row = turn._current_replay_message
     meta = (row.get("meta") or {}) if isinstance(row, dict) else None
     if not asked or written_for_them or meta is None:
         return ""
     if any(meta.get(key) for key in _NOT_ONLY_TYPED):
+        return ""
+    # Crew's retry has a row of its own; it answers for its words below.
+    if turn._from_composer is True and meta.get(TYPED_ONLY_META_KEY) is not True:
         return ""
     segments = segments_of(turn.user_typed_message)
     if len(segments) != 1 or segments[0].source != SOURCE_USER:
@@ -97,13 +106,16 @@ def asked_words(turn: Any) -> str:
 
 
 def with_asked_words(turn: Any, prompt: str) -> str:
-    """*prompt*, carrying :func:`asked_words` when it sends them as the person's text."""
+    """*prompt*, carrying :func:`asked_words` when it sends them as the person's text.
+
+    The prompt writes some punctuation in ASCII (``_MULTIBYTE_TABLE``), so both sides are
+    compared that way. Words longer than the check reads are neither sent nor kept.
+    """
     words = asked_words(turn)
-    if not isinstance(prompt, SegmentedPrompt) or not any(
-        source == SOURCE_USER and words in text for source, text in prompt.segments
-    ):
-        words = ""
-    turn.slot._asked_words = words
-    if words:
-        prompt.own_words = words
+    turn.slot._asked_words = ""
+    if not words or not check_reads_whole(words) or not isinstance(prompt, SegmentedPrompt):
+        return prompt
+    plain = words.translate(_MULTIBYTE_TABLE)
+    if any(s == SOURCE_USER and plain in t.translate(_MULTIBYTE_TABLE) for s, t in prompt.segments):
+        turn.slot._asked_words = prompt.own_words = words
     return prompt

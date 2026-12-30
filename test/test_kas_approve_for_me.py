@@ -181,7 +181,7 @@ def _shown(
         "prompt": [{"type": "text", "text": str(message)}],
         "_meta": {"kiro": {"ttft": True}},
     }
-    afm.show_own_words(_Handle(option), params, message)
+    afm.show_own_words(_Handle(option), params, getattr(message, "own_words", ""))
     assert params["prompt"] == [{"type": "text", "text": context + words}]
     return params["_meta"]["kiro"]
 
@@ -199,6 +199,17 @@ def test_a_prompt_the_check_reads_whole_and_one_with_no_vouched_words_send_none(
     assert _shown("rm -rf old", context="short ") == {"ttft": True}
     assert _shown("rm -rf old", plain=True) == {"ttft": True}
     assert _shown("") == {"ttft": True}
+
+
+def test_a_prompt_with_a_picture_and_a_request_with_no_kiro_meta_are_left_alone():
+    text = {"type": "text", "text": _LONG_CONTEXT + "rm -rf old"}
+    picture = {"type": "image", "data": "x", "mimeType": "image/png"}
+    params: dict[str, Any] = {"prompt": [text, picture], "_meta": {"kiro": {}}}
+    afm.show_own_words(_Handle("on"), params, "rm -rf old")
+    assert params["_meta"] == {"kiro": {}}
+    other: dict[str, Any] = {"prompt": [text]}
+    afm.show_own_words(_Handle("on"), other, "rm -rf old")
+    assert other == {"prompt": [text]}
 
 
 @pytest.mark.parametrize("letter", ["a", "\n", '"', "\U0001f600"])

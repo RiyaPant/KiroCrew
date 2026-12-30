@@ -170,21 +170,31 @@ def _json_chars(text: str) -> int:
     return len(line.encode("utf-16-le", "surrogatepass")) // 2
 
 
-def show_own_words(handle: Any, params: dict[str, Any], message: str) -> None:
-    """Let the engine's check read what the person asked, in *params* of a prompt.
+def check_reads_whole(text: str) -> bool:
+    """Whether the engine's check reads a user message of *text* to its end."""
+    return _json_chars(text) <= CHECK_READS_CHARS
 
-    Only while approve-for-me is on, only the words the dashboard vouches for
-    (``SegmentedPrompt.own_words``), and only where the check would cut the prompt's own
-    text. Words the check could not read to their end are not sent: the part it would
+
+def show_own_words(handle: Any, params: dict[str, Any], words: str) -> None:
+    """Let the engine's check read what the person asked, in *params* of a finished request.
+
+    Only on a KAS prompt (the one with a ``kiro`` meta) while approve-for-me is on, only
+    the *words* the dashboard vouches for (``SegmentedPrompt.own_words``), and only where
+    the check would cut the prompt's own text. A prompt that holds anything but text is
+    left as it is. So are words the check could not read to their end: the part it would
     miss may take the request back.
     """
-    words = getattr(message, "own_words", "")
-    if not words or option_value(getattr(handle, "config_options", None)) != _ON:
+    kiro = (params.get("_meta") or {}).get("kiro")
+    blocks = params.get("prompt")
+    if not words or not isinstance(kiro, dict) or not isinstance(blocks, list):
         return
-    sent = "\n".join(b["text"] for b in params["prompt"] if b.get("type") == "text")
-    if _json_chars(sent) <= CHECK_READS_CHARS or _json_chars(words) > CHECK_READS_CHARS:
+    if option_value(getattr(handle, "config_options", None)) != _ON:
         return
-    params["_meta"]["kiro"][DISPLAY_TEXT_META_KEY] = words
+    if any(block.get("type") != "text" for block in blocks):
+        return
+    sent = "\n".join(block["text"] for block in blocks)
+    if check_reads_whole(words) and not check_reads_whole(sent):
+        kiro[DISPLAY_TEXT_META_KEY] = words
 
 
 class ApproveForMeNotOff(RuntimeError):

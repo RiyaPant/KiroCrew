@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { useState } from 'react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithProviders } from './helpers'
 import ChatInput from '../components/ChatInput'
 import { clickOptimize } from './optimizeRow'
+import { takeTyped } from '../chat-core/composer/typedText'
 
 /**
  * The optimizer's write-back (`setTextUndoable`) is the sibling of the paste
@@ -119,6 +121,24 @@ describe('ChatInput optimize: the write-back is verified against the DOM', () =>
     await waitFor(() => expect(exec).toHaveBeenCalledWith('insertText', false, OPTIMIZED))
     // The native path owns the caret; the fallback's repositioning must not run.
     expect(setSelectionRange).not.toHaveBeenCalled()
+  })
+
+  it('never leaves the optimized prompt on record as typing, though the browser reports it so', async () => {
+    vi.stubGlobal('fetch', stubOptimizer())
+    const box = () => screen.getByRole('textbox') as HTMLTextAreaElement
+    setExecCommand((_cmd, _ui, text) => {
+      fireEvent.input(box(), { target: { value: String(text) }, inputType: 'insertText' })
+      return true
+    })
+    const Host = () => {
+      const [value, setValue] = useState('')
+      return <ChatInput value={value} onChange={setValue} onSend={vi.fn()} connected={true} />
+    }
+    renderWithProviders(<Host />)
+    fireEvent.input(box(), { target: { value: ORIGINAL }, inputType: 'insertText' })
+    clickOptimize()
+    await waitFor(() => expect(box().value).toBe(OPTIMIZED))
+    expect(takeTyped(null, OPTIMIZED)).toBe(false)
   })
 
   it('lands the optimized prompt when the native insert emits no input event', async () => {

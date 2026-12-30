@@ -16,6 +16,7 @@ import { useMessageQuote } from '../chat-core/composer/useMessageQuote'
 import { buildOutgoingTurn, isEmptyTurn } from '../chat-core/composer/outgoingTurn'
 import { storeSentPastes } from '../chat-core/composer/composerPastes'
 import { PANE_DICTATION_SCOPE, clearDictated, markDictated, noteDictatedSend, takeDictated, wantsDictationNote } from '../chat-core/composer/dictationProvenance'
+import { takeTyped } from '../chat-core/composer/typedText'
 import { revealComposer } from '../pages/chat/composerFocus'
 import { drainPendingChunks } from '../lib/pendingChunkDrain'
 import { agentSwitchTarget, interceptSlashCommand, isInterceptedSlashCommand, isSideCommand } from '../pages/chat/ChatInput'
@@ -339,7 +340,8 @@ export function useChatPaneSend({ slotKey, crewmate, dispatch, draft, composerRe
     // queued receipt keeps it, and the queue entry takes its place in the
     // thread. Ordinary Sessions keep their busy-send bubble policy and
     // correlated server echo.
-    const meta = { ...turn.meta, sendId }
+    const typedOnly = !optionText && takeTyped(slotKey, llm)
+    const meta = { ...turn.meta, sendId, ...(typedOnly ? { typedOnly } : {}) }
     const bubbleMinted = (!!crewmate || !busy) && (text || files.length || sentQuote)
     if (bubbleMinted) {
       if (crewmate) {

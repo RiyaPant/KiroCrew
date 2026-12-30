@@ -49,7 +49,8 @@ async def _turn(
     setup: "Callable[[TurnContext], None]" = _setup,
     **kwargs: Any,
 ) -> TurnRecord:
-    row = {"role": "user", "content": message, "meta": meta or {}}
+    # As the composer sends it, unless a test says otherwise.
+    row = {"role": "user", "content": message, "meta": {"typedOnly": True, **(meta or {})}}
     return await run_turn(
         TurnScript(
             events=[REPLY, END],
@@ -102,6 +103,41 @@ async def test_hook_output_and_queued_context_beside_the_message_are_not_the_per
     prompt = _prompts(record)[0]
     assert "HOOK: the user wants" in prompt and "NOTE: the user wants" in prompt
     assert _vouched(record) == {WORDS}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mark", [None, False, "true", 1])
+async def test_a_message_the_composer_does_not_call_typing_vouches_for_nothing(mark):
+    """So text from a source nobody thought of (a card, a widget, a chip) never counts."""
+    assert _vouched(await _turn(meta={"typedOnly": mark})) == {""}
+
+
+@pytest.mark.asyncio
+async def test_punctuation_the_prompt_writes_in_ascii_does_not_lose_the_words():
+    words = f"{WORDS}\n\u201cold\u201d isn\u2019t needed \u2014 thanks\u2026"
+    record = await _turn(words)
+    assert '"old" isn\'t needed -- thanks...' in _prompts(record)[0]
+    assert _vouched(record) == {words}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resolved, vouched", [([("$tidy", "tidy", "SKILL BODY")], ""), ([], None)])
+async def test_a_message_that_loads_a_skill_vouches_for_nothing(monkeypatch, resolved, vouched):
+    from kiro_crew.skills import SkillsLoader
+
+    monkeypatch.setattr(SkillsLoader, "resolve_dollar_skills", lambda *_a, **_k: resolved)
+    message = f"{WORDS}\nas $tidy says"
+    record = await _turn(message)
+    assert ("SKILL BODY" in _prompts(record)[0]) is bool(resolved)
+    assert _vouched(record) == {message if vouched is None else vouched}
+
+
+@pytest.mark.asyncio
+async def test_words_longer_than_the_check_reads_are_neither_sent_nor_kept():
+    slots: "list[Any]" = []
+    message = WORDS + " please" * 3_000
+    assert _vouched(await _turn(message, setup=_after(WORDS, slots))) == {""}
+    assert slots[0]._asked_words == ""
 
 
 #: How each turn a person did not type reaches ``_run_chat``, and each narrowing of one

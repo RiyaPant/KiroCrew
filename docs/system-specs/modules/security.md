@@ -6507,15 +6507,26 @@ the same text; Crew takes a chat's rows and title from neither. The words are
 `SegmentedPrompt.own_words`, set only by `turn_own_words.with_asked_words`, all or
 nothing, because a line left out could be the one that takes the request back:
 
+- The composer called the message typing (`meta.typedOnly`). It does that only for text
+  that keys, an input method or a short paste put in the box, letter for letter
+  (`website/src/chat-core/composer/typedText.ts`): every other write (a suggestion, a chip,
+  a card, a widget's or a link's prefill, a template, dictation, the optimizer, a recalled or
+  restored message, a drop, a long paste), and anything a send adds to the text, leaves the
+  mark off, and so does a send that takes its text from anywhere but the box. No source is
+  listed as untyped, so one nobody thought of does not count. A steer, a message that waits
+  in the queue and a message to a Bot that answers beside its turn carry no mark. The queue
+  itself drops one when a message is edited, and when any part of a merged message has none.
 - The turn's text came from the dashboard composer, and `turn_is_owners` holds for the
   turn. A job end, a wake-up, a cron or webhook message, a sub-agent's result, an app's,
   a channel's or a card's text, a restored or a regenerated turn sends nothing. Crew's own
   retry of a message (after a rate limit, say) sends them when its text is the words the
   prompt before it carried (`slot._asked_words`, kept in this process only).
 - The message holds nothing else: no attachment, quote, paste, knowledge block, expanded
-  prompt or skill, no `[` (every marker has one) and no line that starts with `>`.
+  prompt or loaded skill (`$name`), no `[` (every marker has one) and no line that starts with `>`.
 - The words fit in what the check reads. A longer message sends nothing: the check would
   not see its end.
+- The finished prompt is text only, and it is measured after its last change (the MCP
+  sign-in note).
 
 Where nothing is sent the check reads the start of the prompt, so it refuses a dangerous
 call unless it sees the request there.

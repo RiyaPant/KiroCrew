@@ -7,6 +7,7 @@ import { pruneBlocks, type PasteBlock } from '../../utils/pasteTokens'
 import { parseDirTokens } from '../../utils/fileTokens'
 import { i18nT } from '../../i18n/t'
 import type { ComposerControl, PlaceCaret } from '../composerControl'
+import { forgetTyped } from '../../chat-core/composer/typedText'
 import { terminalCommand } from '../../hooks/useTerminalCommand'
 import type { ChatInputProps } from './props'
 import { useComposerOptimizeBeforeSend, useComposerShowOptimizePrompt } from '../../hooks/useComposerOptimizeBeforeSend'
@@ -98,6 +99,8 @@ export function usePromptOptimizer({ slotId, chatStore, valueRef, pasteBlocks, o
     try {
       inserted = typeof document.execCommand === 'function' && document.execCommand('insertText', false, text)
     } catch { inserted = false }
+    // The browser reports this insert as typing.
+    forgetTyped(slotId)
     // A host that locked meanwhile keeps its lock: the rendered readOnly stays
     // true through the optimize, so React will not write it back.
     if (composerDisabled) el.readOnly = true
@@ -115,7 +118,7 @@ export function usePromptOptimizer({ slotId, chatStore, valueRef, pasteBlocks, o
     requestAnimationFrame(() => {
       if (el && document.activeElement === el) el.setSelectionRange(text.length, text.length)
     })
-  }, [onChange, lexicalComposer, lexicalLoadFailed, placeCaret, valueFromUserRef, inputRef, composerDisabled])
+  }, [onChange, lexicalComposer, lexicalLoadFailed, placeCaret, valueFromUserRef, inputRef, composerDisabled, slotId])
 
   const optimizeMutation = useMutation({
     onMutate: () => { setOptimizeError('') },

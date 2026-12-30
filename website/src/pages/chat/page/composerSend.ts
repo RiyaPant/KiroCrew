@@ -24,6 +24,7 @@ import { prependQuote, readMessageQuote, type MessageQuote } from '../../../chat
 import { isEmptyTurn, buildOutgoingTurn } from '../../../chat-core/composer/outgoingTurn'
 import { storeSentPastes } from '../../../chat-core/composer/composerPastes'
 import { clearDictated, markDictated, noteDictatedSend, takeDictated, wantsDictationNote } from '../../../chat-core/composer/dictationProvenance'
+import { takeTyped } from '../../../chat-core/composer/typedText'
 import { addNotification } from '../../../store/notificationsSlice'
 import { isInterceptedSlashCommand, interceptSlashCommand } from '../ChatInput'
 import { loadChatConfig } from '../ChatSettings'
@@ -572,6 +573,7 @@ export function useComposerSend({
           ? { ...buildOutgoingTurn({ text: raw, files: [...ownFiles], keepFolderTokens: true, project: currentProjectRef.current || '' }, 'send'), typedOnly: false }
           : { wire: raw, bubble: raw, inlined: raw, meta: {}, pastes: [], storedPaste: undefined, typedOnly: true })
       : buildOutgoingTurn({ text: raw, files: sentFiles, pastes: activePastes, sessionRefs: sentSessionRefs, knowledge: knowledgeBlock, quote: sentQuote, project: currentProjectRef.current || '', dictationNote }, 'send')
+    const typedOnly = !isolated && !optionText && takeTyped(uiSlot, turn.wire)
     if (!isolated) knowledgeFetchRef.current.clearPending()
     const sendId = mintSendId()
     if (wasDictated) noteDictatedSend(sendId)
@@ -879,6 +881,7 @@ export function useComposerSend({
     const meta: Record<string, unknown> = { ...turn.meta }
     if (widgetOrigin) meta.origin = 'widget'
     if (challengeOrigin) meta.origin = CHANNEL_CHALLENGE_ORIGIN
+    if (typedOnly) meta.typedOnly = true
     // A client-generated correlation ID so the server echo can be matched
     // to this exact optimistic bubble without relying on content equality.
     // The server preserves meta fields on the user row it appends, so the

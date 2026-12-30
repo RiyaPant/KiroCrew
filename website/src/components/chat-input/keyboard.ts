@@ -16,6 +16,7 @@ import type { ComposerEscapeKey } from './optimizeEscape'
 import { applyTextareaListBreak, isAndroid, writeTextareaEdit } from './listContinuation'
 import { listIndentEdit } from '../composerListIndent'
 import { handleTextareaLineEdgeKey } from '../lineEdgeKey'
+import { noteTypedEdit } from '../../chat-core/composer/typedText'
 
 /* The composer's keyboard and focus: autofocus on a session switch, the
    global `/` shortcut, the textarea's keydown (raw paste, undo, token keys,
@@ -332,7 +333,10 @@ const EDIT_INPUT_TYPES = new Set([
  *  recorder tells it apart from a draft restore), hand the text to the host,
  *  open whichever picker the text at the caret calls for, and publish the
  *  caret the dictation splice reads. */
-export function useEditorInput({ onChange, valueFromUserRef, openPickersForText, recordCaret, lexicalControlRef, voiceCaretRef, mentionEditRange, inputRef }: {
+export function useEditorInput({ slotId, valueRef, onChange, valueFromUserRef, openPickersForText, recordCaret, lexicalControlRef, voiceCaretRef, mentionEditRange, inputRef }: {
+  slotId: string | null
+  /** The composer's text as last rendered: what an edit started from. */
+  valueRef: React.RefObject<string>
   onChange: (v: string) => void
   valueFromUserRef: React.MutableRefObject<boolean>
   openPickersForText: (text: string, before: string) => void
@@ -467,10 +471,11 @@ export function useEditorInput({ onChange, valueFromUserRef, openPickersForText,
   const handleTextareaChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     valueFromUserRef.current = true // real DOM edit, not a parent-driven draft restore
     const val = e.target.value
+    noteTypedEdit(slotId, valueRef.current ?? '', val, (e.nativeEvent as InputEvent).inputType)
     onChange(val)
     openPickersForText(val, val.slice(0, e.target.selectionStart ?? val.length))
     recordCaret()
-  }, [onChange, openPickersForText, recordCaret, valueFromUserRef])
+  }, [slotId, valueRef, onChange, openPickersForText, recordCaret, valueFromUserRef])
   const handleLexicalChange = useCallback((nextValue: string) => {
     valueFromUserRef.current = true
     onChange(nextValue)
