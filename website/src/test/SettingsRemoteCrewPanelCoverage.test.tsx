@@ -52,6 +52,8 @@ vi.mock('../api/client', () => {
       updateInstance: vi.fn(),
       instanceStatus: vi.fn(),
       patchConfig: vi.fn(),
+      viewerOwnerOk: vi.fn(),
+      viewerOwnerOnlyActions: vi.fn(),
       // The Settings card reads the stored warm-set cap; an empty config is automatic.
       kirocrewConfig: vi.fn(async () => ({})),
       cloudLaunches: vi.fn(),
@@ -226,6 +228,8 @@ beforeEach(() => {
   // test that only cares about the crew list still polls it — an unmocked
   // resolve returns undefined, which React Query rejects noisily.
   vi.mocked(api.cloudLaunchStatus).mockResolvedValue(DONE_JOB)
+  // The owner's own tab: the off switch is the owner's (`config.access`).
+  vi.mocked(api.viewerOwnerOk).mockResolvedValue(true)
 })
 afterEach(() => {
   vi.clearAllTimers()
@@ -972,6 +976,48 @@ describe('RemoteCrewPanel — disabled feature gate', () => {
     // The flag is on but the running gateway never opened its tunnels, so a
     // restart is the next required step rather than an optional suggestion.
     expect(await screen.findByRole('status', undefined, { timeout: 5_000 })).toHaveTextContent(/Restart the gateway/i)
+  })
+
+  it('turns the feature off from the enabled panel, then asks for a restart to close open tunnels', async () => {
+    vi.mocked(api.listInstances).mockResolvedValue(list([]))
+    vi.mocked(api.patchConfig).mockImplementation(async () => {
+      vi.mocked(api.listInstances).mockRejectedValue(new ApiError(403, 'instances feature is disabled', JSON.stringify({ error: 'instances feature is disabled', code: 'instances_disabled' })))
+      return { ok: true } as never
+    })
+    const u = setup()
+    renderWithProviders(<RemoteCrewPanel />)
+
+    const remoteCrew = await screen.findByRole('switch', { name: 'Use Remote Crew' })
+    expect(remoteCrew).toHaveAttribute('aria-checked', 'true')
+    await u.click(remoteCrew)
+    expect(api.patchConfig).toHaveBeenCalledWith('instances.enabled', false)
+    expect(await screen.findByRole('button', { name: /Enable remote crew management/ }, { timeout: 5_000 })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/Disabled in config\. Restart the gateway/)
+  })
+
+  it('draws no on switch once the list read after turning it off fails', async () => {
+    vi.mocked(api.listInstances).mockResolvedValue(list([]))
+    vi.mocked(api.patchConfig).mockImplementation(async () => {
+      vi.mocked(api.listInstances).mockRejectedValue(new ApiError(502, 'bad gateway'))
+      return { ok: true } as never
+    })
+    const u = setup()
+    renderWithProviders(<RemoteCrewPanel />)
+
+    await u.click(await screen.findByRole('switch', { name: 'Use Remote Crew' }))
+    await waitFor(() => expect(api.listInstances).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByRole('switch', { name: 'Use Remote Crew' })).toBeNull())
+    expect(screen.getByRole('switch', { name: 'Auto-connect crews' })).toBeInTheDocument()
+  })
+
+  it('holds the off switch for a Shared Crew teammate', async () => {
+    vi.mocked(api.viewerOwnerOk).mockResolvedValue(false)
+    vi.mocked(api.viewerOwnerOnlyActions).mockResolvedValue(['config.access'])
+    vi.mocked(api.listInstances).mockResolvedValue(list([]))
+    renderWithProviders(<RemoteCrewPanel />)
+
+    expect(await screen.findByTestId('owner-only-notice')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Use Remote Crew' })).toBeDisabled()
   })
 
   it('surfaces a failure to write the config', async () => {
