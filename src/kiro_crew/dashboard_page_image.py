@@ -150,17 +150,22 @@ def capture(
     call: Callable[[Mapping[str, Any]], Mapping[str, Any]],
     viewport: tuple[int, int],
     pixels: int = 1,
+    *,
+    first_scale: float = 1.0,
 ) -> PageImage:
-    """Take a PNG of the viewport, at full scale and if needed once more at half.
+    """Take a PNG of the viewport at *first_scale*, and if needed once more at half that.
 
-    *pixels* is how many device pixels the run draws for one CSS pixel of *viewport*.
+    *pixels* is how many device pixels the run draws for one CSS pixel of *viewport*. A
+    viewport larger than the reply cap was sized for passes
+    ``dashboard_verify.reply_safe_scale`` as *first_scale*, so the picture is drawn
+    smaller instead of arriving too large to read.
 
     *call* sends ``Page.captureScreenshot`` with the parameters it is given and returns the
     reply's ``result``. The exceptions it raises are the caller's to answer: they say the
     browser went away or the run ran out of time, which only the caller can word.
     """
     width, height = viewport
-    for scale in (1.0, SMALLER_SCALE):
+    for scale in (first_scale, first_scale * SMALLER_SCALE):
         params: dict[str, Any] = {
             "format": "png",
             "fromSurface": True,

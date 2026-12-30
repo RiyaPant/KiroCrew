@@ -41,9 +41,12 @@ import json
 import logging
 import threading
 import uuid
-from typing import Any, Callable, Final, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Final, Mapping
 
 from kiro_crew.dashboard_templates.manifest import FieldSpec, Shape, TemplateManifest
+
+if TYPE_CHECKING:
+    from kiro_crew.dashboard_verify import View
 
 logger = logging.getLogger(__name__)
 
@@ -729,6 +732,8 @@ def snapshot_package_page(
     package_slug: str,
     version: int,
     state: Any,
+    *,
+    view: View | None = None,
 ) -> tuple[dict[str, Any] | None, Any, Any]:
     """The page IN FORCE run over the crewmate's REAL read, with a picture of it.
 
@@ -752,7 +757,9 @@ def snapshot_package_page(
     applied page ran script over the record. The page is drawn with its theme in front
     of it, as the tab draws it. *state* is the gateway's, so the session folds are read
     from the unit the slot's live session serves, as the tab reads them
-    (``member_dashboard._live_or_newest_unit``). Blocking, and never raises.
+    (``member_dashboard._live_or_newest_unit``). *view* is the picture's
+    :class:`~kiro_crew.dashboard_verify.View` (width, scheme, whole page); ``None`` takes
+    the default light 1280x800 picture. Blocking, and never raises.
     """
     return _run_package_page(
         slug,
@@ -763,6 +770,7 @@ def snapshot_package_page(
         capture=True,
         real=(package_slug, version),
         state=state,
+        view=view,
     )
 
 
@@ -776,6 +784,7 @@ def _run_package_page(
     capture: bool,
     real: tuple[str, int] | None = None,
     state: Any = None,
+    view: View | None = None,
 ) -> tuple[dict[str, Any] | None, Any, Any]:
     """The run behind :func:`verify_package_page` and :func:`snapshot_package_page`.
 
@@ -804,7 +813,9 @@ def _run_package_page(
         # Before the grant is audited: without the tab's look nothing is drawn.
         from kiro_crew import dashboard_snapshot_look
 
-        look, missing = dashboard_snapshot_look.look_prefix()
+        look, missing = dashboard_snapshot_look.look_prefix(
+            view.scheme if view is not None else "light"
+        )
         if missing:
             return skipped(missing)
     try:
@@ -867,7 +878,11 @@ def _run_package_page(
                 page.disarm()
 
         # Asked for only by a snapshot, so the save's own call stays as it was.
-        picture = {"capture": True, "real_record": real is not None} if capture else {}
+        picture: dict[str, Any] = (
+            {"capture": True, "real_record": real is not None} if capture else {}
+        )
+        if capture and view is not None:
+            picture["view"] = view
         verdict = dashboard_verify.verify_page(
             theme + shown,
             read_once,

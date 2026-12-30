@@ -20,6 +20,7 @@ import base64
 import json
 import os
 import random
+import re
 import stat
 import struct
 import sys
@@ -140,6 +141,30 @@ def test_a_picture_still_over_the_cap_at_half_scale_is_not_kept(monkeypatch):
 
     assert image.png == b"" and "even at half size" in image.reason
     assert len(sent) == 2
+
+
+def test_a_view_within_the_reply_bound_keeps_full_scale_and_a_larger_one_is_drawn_smaller():
+    assert dashboard_verify.reply_safe_scale((1280, 800)) == 1.0
+    assert dashboard_verify.reply_safe_scale((320, 3200)) == 1.0
+    bound = dashboard_verify.REPLY_SAFE_PIXELS
+    for (width, height), pixels in (((1600, 8000), 1), ((1280, 800), 2), ((320, 8000), 1)):
+        scale = dashboard_verify.reply_safe_scale((width, height), pixels)
+        assert 0 < scale < 1 and width * height * (pixels * scale) ** 2 <= bound
+        # Rounded down to a thousandth, never further.
+        assert width * height * (pixels * (scale + 0.001)) ** 2 > bound
+
+
+def test_a_picture_asked_at_a_smaller_scale_is_clipped_to_it_and_halves_from_there(
+    monkeypatch,
+):
+    monkeypatch.setattr(dashboard_page_image, "MAX_IMAGE_BYTES", 2000)
+    call, sent = _calls({"data": _b64(_png(40, 25, pad=3000))}, {"data": _b64(_png(10, 6))})
+
+    image = dashboard_page_image.capture(call, (80, 50), first_scale=0.5)
+
+    assert (image.width, image.height) == (10, 6)
+    assert sent[0]["clip"] == {"x": 0, "y": 0, "width": 80, "height": 50, "scale": 0.5}
+    assert sent[1]["clip"]["scale"] == 0.25
 
 
 def test_a_reply_too_long_to_fit_is_refused_before_it_is_decoded(monkeypatch):
@@ -349,6 +374,129 @@ def test_a_run_not_asked_for_a_picture_takes_none(monkeypatch, tmp_path, fast):
 
     assert v.status == dashboard_verify.STATUS_PASSED and v.image is None
     assert _shots(fake) == []
+
+
+def _commands(fake: FakeBrowser, method: str) -> list[dict[str, Any]]:
+    return [r["params"] for r in fake.records("command") if r["method"] == method]
+
+
+@LINUX_ONLY
+def test_a_framed_snapshot_is_drawn_dark_narrow_and_as_tall_as_the_page(
+    monkeypatch, tmp_path, fast
+):
+    """The width is the first viewport's, the scheme the emulated media's, and the height
+    the browser's own layout measure, taken after the page settled."""
+    fake = FakeBrowser(
+        tmp_path,
+        screenshots=[_b64(_png(320, 1900))],
+        layout_metrics={"cssContentSize": {"x": 0, "y": 0, "width": 320, "height": 1899.4}},
+    )
+    view = dashboard_verify.View(width=320, scheme="dark", full_page=True)
+
+    v = _run(monkeypatch, fake, capture=True, view=view)
+
+    assert v.status == dashboard_verify.STATUS_PASSED, v.wire()
+    first, grown = _commands(fake, "Emulation.setDeviceMetricsOverride")
+    assert (first["width"], first["height"]) == (320, 800)
+    assert (grown["width"], grown["height"]) == (320, 1900)
+    assert _commands(fake, "Emulation.setEmulatedMedia") == [
+        {"features": [{"name": "prefers-color-scheme", "value": "dark"}]}
+    ]
+    (shot,) = _shots(fake)
+    assert "clip" not in shot["params"]  # 320x1900 is within the reply bound
+    assert v.image == PageImage(_png(320, 1900), 320, 1900)
+
+
+@LINUX_ONLY
+def test_a_page_taller_than_the_cap_is_cut_there_and_drawn_at_a_safe_scale(
+    monkeypatch, tmp_path, fast
+):
+    fake = FakeBrowser(
+        tmp_path,
+        screenshots=[_b64(_png(4, 3))],
+        layout_metrics={"contentSize": {"width": 1600, "height": 50000}},
+    )
+    tallest = dashboard_verify.FULL_PAGE_HEIGHT_MAX
+
+    _run(monkeypatch, fake, capture=True, view=dashboard_verify.View(width=1600, full_page=True))
+
+    _first, grown = _commands(fake, "Emulation.setDeviceMetricsOverride")
+    assert grown["height"] == tallest
+    (shot,) = _shots(fake)
+    clip = shot["params"]["clip"]
+    assert (clip["width"], clip["height"]) == (1600, tallest)
+    assert clip["scale"] == dashboard_verify.reply_safe_scale((1600, tallest))
+
+
+class _FailingPipe:
+    """A pipe whose ``fail_on``-th call raises ``error``; earlier calls answer ``reply``."""
+
+    def __init__(self, error: Exception, fail_on: int, reply: dict[str, Any]) -> None:
+        self.error, self.fail_on, self.reply, self.calls = error, fail_on, reply, 0
+
+    def call(self, method: str, params: Any, **_k: Any) -> dict[str, Any]:
+        self.calls += 1
+        if self.calls == self.fail_on:
+            raise self.error
+        return self.reply
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        dashboard_verify._CdpError("no"),
+        dashboard_verify._TimedOut(),
+        dashboard_verify._BrowserGone("exited"),
+    ],
+    ids=["cdp-error", "timed-out", "browser-gone"],
+)
+@pytest.mark.parametrize("fail_on", [1, 2], ids=["measure", "resize"])
+def test_a_failed_measure_or_resize_keeps_the_first_screen(error, fail_on):
+    """Whichever call fails and however, the run goes on to its picture at the first
+    screen's size, so its failure is reported as the picture's and never a load timeout."""
+    run = object.__new__(dashboard_verify._Run)
+    run._pipe = _FailingPipe(error, fail_on, {"contentSize": {"width": 320, "height": 4000}})
+    run._session, run._deadline = "s", 0.0
+    run._viewport = {"width": 320, "height": 800, "deviceScaleFactor": 1, "mobile": False}
+
+    run._grow_to_page()
+
+    assert run._pipe.calls == fail_on
+    assert run._viewport["height"] == 800
+
+
+@LINUX_ONLY
+def test_a_top_of_page_view_never_measures_the_page(monkeypatch, tmp_path, fast):
+    fake = FakeBrowser(
+        tmp_path,
+        screenshots=[_b64(_png())],
+        layout_metrics={"contentSize": {"width": 1280, "height": 5000}},
+    )
+
+    _run(monkeypatch, fake, capture=True, view=dashboard_verify.View(scheme="dark"))
+
+    assert _commands(fake, "Page.getLayoutMetrics") == []
+    (only,) = _commands(fake, "Emulation.setDeviceMetricsOverride")
+    assert (only["width"], only["height"]) == (1280, 800)
+
+
+@LINUX_ONLY
+def test_a_run_with_no_view_keeps_the_browsers_media_and_the_first_screen(
+    monkeypatch, tmp_path, fast
+):
+    """The save check and the decision card send what they always sent."""
+    fake = FakeBrowser(
+        tmp_path,
+        screenshots=[_b64(_png(1280, 800))],
+        layout_metrics={"contentSize": {"width": 1280, "height": 5000}},
+    )
+
+    _run(monkeypatch, fake, capture=True)
+
+    assert _commands(fake, "Emulation.setEmulatedMedia") == []
+    assert _commands(fake, "Page.getLayoutMetrics") == []
+    (shot,) = _shots(fake)
+    assert "clip" not in shot["params"]
 
 
 def _evaluates(fake: FakeBrowser) -> list[dict[str, Any]]:
@@ -571,6 +719,9 @@ def test_the_largest_viewport_png_fits_the_pictures_reply_cap():
     width, height = dashboard_verify._VIEWPORT["width"], dashboard_verify._VIEWPORT["height"]
     worst = (width * 4 + 1) * height
     assert (worst + 2) // 3 * 4 + 4096 < dashboard_page_image.MAX_REPLY_BYTES
+    # A framed snapshot is held to the same number of pixels, in a row as narrow as 320.
+    narrow = (320 * 4 + 1) * (dashboard_verify.REPLY_SAFE_PIXELS // 320)
+    assert (narrow + 2) // 3 * 4 + 4096 < dashboard_page_image.MAX_REPLY_BYTES
 
 
 @LINUX_ONLY
@@ -632,7 +783,7 @@ def glue(monkeypatch):
     granted = member_dashboard._EgressDecision(True, "policy", "no_restriction")
     monkeypatch.setattr(dashboard_verify, "preflight", lambda: "")
     monkeypatch.setattr(dashboard_verify, "verify_page", _verify)
-    monkeypatch.setattr(dashboard_snapshot_look, "look_prefix", lambda: (_LOOK, ""))
+    monkeypatch.setattr(dashboard_snapshot_look, "look_prefix", lambda _scheme: (_LOOK, ""))
     monkeypatch.setattr(member_dashboard, "_egress_decision", lambda *_a: granted)
     monkeypatch.setattr(
         member_dashboard, "_audit_page_script_grant", lambda **kw: state.audited.append(kw)
@@ -737,6 +888,30 @@ def test_a_short_page_text_comes_back_as_it_was_read(glue):
     )
 
     assert text == dashboard_page_image.PageText(page, len(page))
+
+
+def test_a_framed_snapshot_asks_for_its_schemes_look_and_hands_the_run_its_view(glue, monkeypatch):
+    asked: list[str] = []
+
+    def _look(scheme):
+        asked.append(scheme)
+        return _LOOK, ""
+
+    monkeypatch.setattr(dashboard_snapshot_look, "look_prefix", _look)
+    view = dashboard_verify.View(width=320, scheme="dark", full_page=True)
+
+    member_dashboard_fields.snapshot_package_page(
+        SLUG, CREW, "slot-1", _GLUE_PACKAGE, None, "dashboard-7", 4, None
+    )
+    member_dashboard_fields.snapshot_package_page(
+        SLUG, CREW, "slot-1", _GLUE_PACKAGE, None, "dashboard-7", 4, None, view=view
+    )
+    member_dashboard_fields.verify_package_page(SLUG, CREW, "slot-1", _GLUE_PACKAGE)
+
+    assert asked == ["light", "dark"]
+    assert "view" not in glue.asked[0]
+    assert glue.asked[1]["view"] == view
+    assert "view" not in glue.asked[2]
 
 
 def test_a_snapshot_error_line_is_counted_from_view_html_not_the_theme(glue):
@@ -862,7 +1037,9 @@ def test_a_page_with_its_own_error_and_a_missing_library_is_pictured(monkeypatch
 
 def test_a_snapshot_with_no_built_tailwind_runtime_draws_nothing_and_says_why(glue, monkeypatch):
     monkeypatch.setattr(
-        dashboard_snapshot_look, "look_prefix", lambda: ("", dashboard_snapshot_look.NO_RUNTIME)
+        dashboard_snapshot_look,
+        "look_prefix",
+        lambda _scheme: ("", dashboard_snapshot_look.NO_RUNTIME),
     )
 
     wire, image, text = member_dashboard_fields.snapshot_package_page(
@@ -904,8 +1081,12 @@ _WEBSITE = Path(__file__).resolve().parents[1] / "website" / "src"
 
 
 def _light_block() -> dict[str, str]:
+    return _theme_block('[data-theme="light"],[data-theme="amber-light"]{')
+
+
+def _theme_block(selector: str) -> dict[str, str]:
     css = (_WEBSITE / "styles" / "design-tokens.css").read_text(encoding="utf-8")
-    start = css.index('[data-theme="light"],[data-theme="amber-light"]{')
+    start = css.index(selector)
     body = css[css.index("{", start) + 1 : css.index("}", start)]
     pairs = (d.split(":", 1) for d in body.replace("\n", "").split(";") if ":" in d)
     return {name.strip(): value.strip() for name, value in pairs}
@@ -917,6 +1098,68 @@ def test_the_light_tokens_are_the_dashboards_own_light_theme():
     assert {name: light[name] for name in dashboard_snapshot_look.LIGHT_TOKENS} == (
         dashboard_snapshot_look.LIGHT_TOKENS
     )
+
+
+def test_the_dark_tokens_are_the_dashboards_own_dark_theme():
+    """The same pin for the dark look, against the default dark block."""
+    dark = _theme_block(':root,[data-theme="dark"],[data-theme="amber-dark"]{')
+    assert list(dashboard_snapshot_look.DARK_TOKENS) == list(dashboard_snapshot_look.LIGHT_TOKENS)
+    assert {name: dark[name] for name in dashboard_snapshot_look.DARK_TOKENS} == (
+        dashboard_snapshot_look.DARK_TOKENS
+    )
+
+
+def _runtime(monkeypatch, tmp_path) -> None:
+    from kiro_crew import publish_sync
+
+    runtime = tmp_path / "tailwindcss-browser.js"
+    runtime.write_text("tw()")
+    monkeypatch.setattr(publish_sync, "_TAILWIND_RUNTIME_FILE", runtime)
+
+
+def test_the_dark_look_marks_the_body_first_and_the_light_look_leaves_it(monkeypatch, tmp_path):
+    """The composed body opens marked light; a dark look marks it again before any script
+    of the runtime or the page reads it."""
+    _runtime(monkeypatch, tmp_path)
+
+    dark, reason = dashboard_snapshot_look.look_prefix("dark")
+    light, _ = dashboard_snapshot_look.look_prefix("light")
+
+    assert reason == ""
+    assert dark.startswith('<script>document.body.setAttribute("data-mode","dark")</script>\n')
+    assert "--card:#181b22" in dark and "color-scheme:dark" in dark
+    assert "setAttribute" not in light and "color-scheme:light" in light
+    assert light == dashboard_snapshot_look.look_prefix()[0]
+    with pytest.raises(ValueError):
+        dashboard_snapshot_look.look_prefix("sepia")
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_framed_look_lands_inside_the_composed_body(scheme, monkeypatch, tmp_path):
+    """Through the real composer: the marker runs inside the body, after it opens light."""
+    _runtime(monkeypatch, tmp_path)
+    markup, _ = dashboard_snapshot_look.look_prefix(scheme)
+
+    html = dashboard_frame.compose(markup + "<p>x</p>", _read(), "t")
+
+    body = html.index('<body data-mode="light">')
+    marker = html.find('setAttribute("data-mode","dark")')
+    assert (marker > body) is (scheme == "dark")
+    assert html.index(f"color-scheme:{scheme}") > body
+
+
+def test_a_dark_snapshot_matches_the_tab_because_a_dashboard_page_never_falls_back_light():
+    """The tab draws a light-canvas widget light on a dark dashboard, but never a
+    Dashboard page: the composed body opens with the host's own style block, whose
+    ``var(--`` reference is the first gate the tab's heuristic refuses on. So a dark
+    snapshot of a page written all ``bg-white`` is still what the tab shows."""
+    tab = (_WEBSITE / "lib" / "widgetSrcdoc.ts").read_text(encoding="utf-8")
+    assert r"if (/var\(\s*--/.test(styled)) return false" in tab
+
+    body = dashboard_frame.compose_body('<div class="bg-white text-black">x</div>', _read())
+
+    style = body[body.index("<style>") + len("<style>") : body.index("</style>")]
+    assert re.search(r"var\(\s*--", style)
 
 
 def test_the_look_names_what_the_tabs_frame_builder_names():
@@ -966,7 +1209,7 @@ def ran(monkeypatch):
         text=None,
     )
 
-    def _snapshot(slug, crew, slot, package, deadline, package_slug, version, gateway):
+    def _snapshot(slug, crew, slot, package, deadline, package_slug, version, gateway, *, view):
         calls.append(
             SimpleNamespace(
                 slug=slug,
@@ -976,6 +1219,7 @@ def ran(monkeypatch):
                 package_slug=package_slug,
                 version=version,
                 state=gateway,
+                view=view,
             )
         )
         return (*state.answer, state.text)
@@ -1161,8 +1405,55 @@ async def test_a_caller_the_gate_refuses_is_refused_whole(monkeypatch, ran, home
     assert status == 400 and body["code"] == "no_dashboard_slot" and ran.calls == []
 
 
+@PINNED_WALK
 @pytest.mark.asyncio
-@pytest.mark.parametrize("query", ["?page=saved", "?slug=other-crew"])
+@pytest.mark.parametrize(
+    ("query", "framed"),
+    [
+        ("", {}),
+        ("?scheme=dark", {"scheme": "dark"}),
+        ("?width=320&full_page=true", {"width": 320, "full_page": True}),
+        (
+            "?scheme=light&width=1600&full_page=false",
+            {"width": 1600, "scheme": "light", "full_page": False},
+        ),
+    ],
+)
+async def test_the_framing_arguments_reach_the_run_and_the_answer(
+    monkeypatch, ran, home, query, framed
+):
+    view = {"width": 1280, "scheme": "light", "full_page": False, **framed}
+    _live(monkeypatch, pinned=_package())
+
+    async with _client(monkeypatch) as client:
+        status, body = await _snap(client, query)
+
+    assert status == 200, body
+    (call,) = ran.calls
+    assert call.view == dashboard_verify.View(**view)
+    assert body["snapshot"]["view"] == view
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "query",
+    [
+        "?page=saved",
+        "?slug=other-crew",
+        "?scheme=sepia",
+        "?scheme=Dark",
+        "?width=319",
+        "?width=1601",
+        "?width=12.5",
+        "?width=%D9%A3%D9%A2%D9%A0",  # Arabic-Indic digits: isdigit, not ASCII
+        "?width=",
+        "?width=" + "9" * 5000,  # past int()'s digit limit: refused, never a 500
+        "?full_page=yes",
+        "?full_page=1",
+        "?scheme=dark&scheme=light",
+        "?scheme=dark&slug=other-crew",
+    ],
+)
 async def test_an_argument_is_refused(monkeypatch, ran, home, query):
     """Only the page in force is drawn, so nothing can ask for a saved page or another one."""
     _live(monkeypatch, pinned=_package())
@@ -1269,7 +1560,7 @@ async def test_a_secret_in_the_page_text_comes_back_redacted(monkeypatch, home):
     _live(monkeypatch, pinned=_package())
     granted = member_dashboard._EgressDecision(True, "policy", "no_restriction")
     monkeypatch.setattr(dashboard_verify, "preflight", lambda: "")
-    monkeypatch.setattr(dashboard_snapshot_look, "look_prefix", lambda: (_LOOK, ""))
+    monkeypatch.setattr(dashboard_snapshot_look, "look_prefix", lambda _scheme: (_LOOK, ""))
     monkeypatch.setattr(member_dashboard, "_egress_decision", lambda *_a: granted)
     monkeypatch.setattr(member_dashboard, "_audit_page_script_grant", lambda **_kw: None)
     monkeypatch.setattr(
@@ -1420,11 +1711,53 @@ def test_the_tool_names_the_file_the_gateway_wrote(monkeypatch, tmp_path):
 
     assert out.startswith(f"Snapshot of your page in force (version 5): {path}\n")
     assert "1280x800 png, 300 KiB" in out and "real data" in out
-    assert "default light look" in out and "theme pack" in out
+    assert "default light look, the top of the page at 1280 CSS pixels wide" in out
+    assert "theme pack" in out
     assert "verification: passed -- the page ran once over your Bot's data" in out
     assert "invented" not in out and "not real" not in out
     ((route, kw),) = asked
     assert route == "/api/agent-panel/dashboard/snapshot" and kw["session_key"] == "sk-1"
+
+
+def test_the_tool_sends_its_framing_and_says_how_the_picture_was_framed(monkeypatch, tmp_path):
+    path = str(tmp_path / "page-2-abcd.png")
+    asked = _gateway(
+        monkeypatch,
+        {
+            "snapshot": {
+                "status": "image",
+                "path": path,
+                "width": 320,
+                "height": 1900,
+                "bytes": 1024,
+                "data": "record",
+                "view": {"width": 320, "scheme": "dark", "full_page": True},
+            },
+            "verification": {"status": "passed", "data": "record", "errors": []},
+        },
+    )
+
+    out = mcp_panel._call_tool_inner(
+        "dashboard_snapshot", {"scheme": "dark", "width": 320, "full_page": True}
+    )
+
+    assert "default dark look, the whole page at 320 CSS pixels wide" in out
+    ((route, _kw),) = asked
+    assert route == "/api/agent-panel/dashboard/snapshot?scheme=dark&width=320&full_page=true"
+
+
+def test_the_tool_sends_only_the_framing_it_was_given(monkeypatch):
+    asked = _gateway(monkeypatch, {"snapshot": {"status": "no_image", "reason": "busy"}})
+
+    for args in ({}, {"full_page": False}, {"width": 800}):
+        mcp_panel._call_tool_inner("dashboard_snapshot", args)
+
+    route = "/api/agent-panel/dashboard/snapshot"
+    assert [path for path, _kw in asked] == [
+        route,
+        route + "?full_page=false",
+        route + "?width=800",
+    ]
 
 
 def test_no_image_names_no_file_and_says_an_old_one_is_not_current(monkeypatch):
@@ -1513,13 +1846,23 @@ def test_the_tool_refuses_a_caller_whose_identity_is_not_strict(monkeypatch):
     assert mcp_panel._call_tool_inner("dashboard_snapshot", {}) == "Error: no identity"
 
 
-def test_the_tool_takes_no_arguments():
+def test_the_tool_takes_only_its_framing_arguments():
+    """Nothing can point the tool at another page or another crewmate."""
     from kiro_crew.validation import MCP_PANEL_SCHEMAS, ValidationError, validate_tool_args
 
     schema = MCP_PANEL_SCHEMAS["dashboard_snapshot"]
     assert validate_tool_args({}, schema) == {}
-    for bad in ({"page": "saved"}, {"slug": "other-crew"}):
+    framed = {"scheme": "dark", "width": 320, "full_page": True}
+    assert validate_tool_args(framed, schema) == framed
+    for bad in (
+        {"page": "saved"},
+        {"slug": "other-crew"},
+        {"scheme": "sepia"},
+        {"width": 319},
+        {"width": 1601},
+        {"full_page": "yes"},
+    ):
         with pytest.raises(ValidationError):
             validate_tool_args(bad, schema)
     tool = next(t for t in mcp_panel._list_tools() if t["name"] == "dashboard_snapshot")
-    assert tool["inputSchema"]["properties"] == {}
+    assert sorted(tool["inputSchema"]["properties"]) == ["full_page", "scheme", "width"]
