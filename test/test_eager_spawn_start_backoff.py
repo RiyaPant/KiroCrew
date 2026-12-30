@@ -104,6 +104,18 @@ async def test_a_failure_below_the_cap_posts_no_error_row():
 
 
 @pytest.mark.asyncio
+async def test_a_start_ahead_of_the_message_leaves_the_long_last_try_to_the_message():
+    """Nobody waits for it yet, and the message that does starts once more after it."""
+    from kiro_crew.agent_sdk.start_tries import tries_once
+
+    slot, said = _ChatSlot("t1"), []
+    state = _state(slot, fail=True)
+    state.sessions.get_or_create.side_effect = lambda *_a, **_kw: said.append(tries_once())
+    await _eager_spawn(state, slot)
+    assert said == [False]
+
+
+@pytest.mark.asyncio
 async def test_a_successful_start_clears_the_count():
     slot = _ChatSlot("t1")
     slot._eager_spawn_failures = chat_runner._EAGER_SPAWN_FAILURE_CAP - 1

@@ -43,7 +43,13 @@ from kiro_crew.acp.client import (
 from kiro_crew.acp.kas_cli_settings import default_model_notice, kiro_cli_default_model
 from kiro_crew.acp.kas_engine_refusal import AcpKasEngineRefused, kas_engine_refused
 from kiro_crew.acp.kas_extract_repair import AcpKasExtractBroken
-from kiro_crew.acp.kas_hung_start import KasStartHung, unless_hung
+from kiro_crew.acp.kas_hung_start import (
+    KasStartHung,
+    end_given_up,
+    given_up_ended,
+    last_try,
+    unless_hung,
+)
 from kiro_crew.acp.mcp_session_report import (
     McpSessionReport,
     sanitize_sink_text,
@@ -54,6 +60,7 @@ from kiro_crew.acp.proxy_refusal import _is_proxy_refusal
 from kiro_crew.acp.runtime import AcpRuntime, AcpRuntimeError
 from kiro_crew.acp.runtime_session_create import _add_start_phase
 from kiro_crew.acp.session_handle import AcpSessionHandle
+from kiro_crew.acp.session_handle_mcp import KasGovernanceOffError
 from kiro_crew.acp.session_handle_model_selection import apply_configured_model
 from kiro_crew.acp.session_handle_runtime_contract import AcpResumeNotRestored, answer_lost
 from kiro_crew.acp.session_mcp import agent_spec_snapshot
@@ -76,7 +83,7 @@ from kiro_crew.acp.types import (
 )
 from kiro_crew.agent_sdk import host_auth
 from kiro_crew.agent_sdk.backends import ACP_BACKENDS_SHARED_RUNTIME_ONLY_FOR_CHATS
-from kiro_crew.agent_sdk.start_patience import patient_start
+from kiro_crew.agent_sdk.start_tries import tries_once
 from kiro_crew.agent_sdk.tool_gate import (
     ADAPTER_EXPOSED_CREDENTIAL_LEAVES,
     adapter_expose_files,
@@ -383,6 +390,32 @@ def _bot_chat_with_apps(key: str) -> bool:
     return session_has_app_mount(key)
 
 
+async def _end_failed_setup(
+    provider: AcpProvider, runtime: AcpRuntime, session_id: str | None, error: BaseException
+) -> None:
+    """Kill *runtime*, whose session setup ended with *error*, and keep an unconfirmed end.
+
+    The placeholder ``_client`` this start never replaced launched nothing; this runtime
+    did, and the app servers its session started may outlive the failure. Unless its whole
+    tree is confirmed dead, it is kept as this provider's unconfirmed close with the runtime
+    as the retry handle, which the provider's shutdown then reports
+    (``_settle_shutdown_confirmation``).
+    """
+    killed = False
+    cancelled = isinstance(error, asyncio.CancelledError)
+    try:
+        await runtime.kill(
+            expected=True,
+            reason=f"{'cancelled' if cancelled else 'failed'} session setup cleanup",
+        )
+        killed = True
+    finally:
+        if not (killed and teardown_confirmed(runtime, None, killed=True)):
+            note_unconfirmed_teardown(
+                provider, runtime, session_id, session_key=provider._owning_session_key()
+            )
+
+
 async def _start_kiro_runtime(self: AcpProvider) -> None:
     """Spawn an AcpRuntime + session; time the kiro cold-start split.
 
@@ -402,15 +435,30 @@ async def _start_kiro_runtime(self: AcpProvider) -> None:
     }
     outcome = "error"
     try:
+        only = tries_once()
         try:
-            await self._start_kiro_runtime_impl(phases, meta)
-        except KasStartHung as exc:
-            if getattr(self, "_kas_shutdown_unconfirmed", False):
-                raise  # the hung engine may still run, and this provider holds it
-            logger.info("%s; starting once more", exc)
-            phases.clear()  # the map tells where the start that worked spent its time
-            with patient_start():
+            with last_try(only is True):
                 await self._start_kiro_runtime_impl(phases, meta)
+        except KasStartHung as hung:
+            if meta.get("resume_outcome") == "fallback_replay":
+                # The claim's provider knows nothing of the replay and would load again.
+                hung.new_start_reads_again = False
+            if only or getattr(self, "_kas_shutdown_unconfirmed", False):
+                raise  # the last try, or a hung engine this provider still holds
+            logger.info("The engine got no answer from Kiro at its start; starting once more")
+            phases.clear()  # the map tells where the start that worked spent its time
+            replays = meta.get("resume_outcome") == "fallback_replay"
+            if replays:
+                # That try gave the saved conversation up and replays it: loaded now,
+                # the model would read it twice.
+                self._client._resume_session_id = ""
+            try:
+                with last_try(replays or only is None):
+                    await self._start_kiro_runtime_impl(phases, meta)
+            except (KasStartHung, KasGovernanceOffError) as last:
+                if meta.get("resume_outcome") == "fallback_replay":
+                    last.new_start_reads_again = False
+                raise
         outcome = "ready"
         self.start_phases = phases
         # A session was created, so this backend is signed in: its warm pool may fill.
@@ -1219,6 +1267,10 @@ async def _start_kiro_runtime_impl(
                 session_file = kiro_sessions_dir() / f"{resume_sid}.json"
                 should_load = await asyncio.to_thread(session_file.exists)
             if should_load:
+                # An engine given up a moment ago was to load the same conversation.
+                await given_up_ended(resume_sid)
+                if getattr(self, "_kas_shutdown_unconfirmed", False):
+                    raise KasStartHung()  # that engine may still hold it
                 # F2 load-recovery: retry past a stale "active in another
                 # process" lock (Phase 1); on persistent failure fall through
                 # to a fresh session/new below WITH Kiro Crew history replay
@@ -1406,10 +1458,7 @@ async def _start_kiro_runtime_impl(
                     ),
                     phases=phases,
                 )
-                # Not where a load was tried first: run again, the start would load again.
-                created = await unless_hung(
-                    runtime, create, when=own_process and not resume_sid, admitted=admitted
-                )
+                created = await unless_hung(runtime, create, when=own_process, admitted=admitted)
                 handle = created
             except KasStartHung:
                 raise
@@ -1575,31 +1624,23 @@ async def _start_kiro_runtime_impl(
                 await share.abandon(runtime, getattr(handle, "session_id", None))
                 _keep_abandoned_close(self, runtime, getattr(handle, "session_id", None), setup_exc)
             else:
-                killed = False
+                end = functools.partial(
+                    _end_failed_setup, self, runtime, getattr(handle, "session_id", None), setup_exc
+                )
+                beside = (
+                    own_process
+                    and isinstance(setup_exc, (KasStartHung, KasGovernanceOffError))
+                    and setup_exc.new_start_reads_again
+                )
                 try:
-                    await runtime.kill(
-                        expected=True,
-                        reason=(
-                            "cancelled session setup cleanup"
-                            if isinstance(setup_exc, asyncio.CancelledError)
-                            else "failed session setup cleanup"
-                        ),
-                    )
-                    killed = True
-                finally:
-                    # The placeholder ``_client`` this start never replaced launched
-                    # nothing; this runtime did, and the app servers its session
-                    # started may outlive the failure. Unless its whole tree is
-                    # confirmed dead, keep it as this provider's unconfirmed close
-                    # with the runtime as the retry handle, which the provider's
-                    # shutdown then reports (``_settle_shutdown_confirmation``).
-                    if not (killed and teardown_confirmed(runtime, None, killed=True)):
-                        note_unconfirmed_teardown(
-                            self,
-                            runtime,
-                            getattr(handle, "session_id", None),
-                            session_key=self._owning_session_key(),
-                        )
+                    # The record of a Bot chat's app servers names one start at a time.
+                    beside = beside and not _bot_chat_with_apps(self._owning_session_key())
+                except RuntimeError:  # a mount on another thread changed the record meanwhile
+                    beside = False
+                if beside:
+                    end_given_up(runtime, end, resumes=resume_sid)
+                else:
+                    await end()
         except Exception:
             logger.debug(
                 "Cleanup kill of runtime after failed session setup failed",

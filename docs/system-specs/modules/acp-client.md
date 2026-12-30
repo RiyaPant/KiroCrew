@@ -4700,18 +4700,46 @@ anything was sent, unless a Stop was pressed or the process serves another sessi
 Where all of the engine's first calls hang, the start does not wait them out
 (`acp/kas_hung_start.py`). The answer to Crew's one `getState`, sent right after
 `initialize`, waits for the call that names the signed-in user; it timed out in each of the
-3 slow starts seen on that Mac. With no answer after `HUNG_AFTER_SECS` (7s) while the first
-session is still starting, `unless_hung` marks the engine dead, the start's own cleanup
-ends the process, and `AcpProvider._start_kiro_runtime` runs the start once more, a resume
-as a resume. A process whose end is not confirmed gets no second one beside it here: the
-claim's second start above takes over. That
-second try, and the claim's own second start, wait as long as before (`agent_sdk/start_patience.py`), so
-a slow line still starts: at most those 7s and one process start later. The number sits
-between two times. The answer needs nine round trips and more, so on a slow line that works
+slow starts seen on that Mac. With no answer after `HUNG_AFTER_SECS` (7s) while the first
+session is still starting, `unless_hung` marks the engine dead and
+`AcpProvider._start_kiro_runtime` runs the start once more, a resume as a resume. A resume
+whose load failed first goes on as the new session with replay that it had become. Every try
+has a limit: a second try without one waited 22s in one new chat and over two minutes in
+another. A provider makes two tries; the chat's claim makes the third with
+`agent_sdk/start_tries.one_try`, so a turn itself gives up at most three engines, about a minute (two
+where a failed load went on as a new session, since the claim's start would load again), and
+then its error row says that Kiro gave no answer. The last try of a question, a cron run and a
+sub-agent waits `LAST_HUNG_AFTER_SECS` (40s); both tries of a start ahead of the message wait
+7s, and a question that waited for such a start in vain makes the last try only. The last try is
+the provider's second one, unless the claim starts once more (`one_try(False)`), and the claim's
+own. The answer needs nine round trips and more, so on a slow line that works
 it comes late: measured 1.5s where a round trip takes 0.16s, 3.4 to 5.2s at 0.26s, 4.3s at
-0.36s and 6.1s at 0.56s. And the engine itself gives the call up after 10s. The gateway log
-names the reason at info. A process shared with other chats, a remote session, a start still in
-the start queue and a new session after a failed load are left alone. A `GetProfile` that hangs by itself keeps the wait described above.
+0.36s and 6.1s at 0.56s. The 7s are above those. A slower line still starts, on the last try: the
+engine ends a call to Kiro after 10s, but only that call, and its start goes on. With 1000ms of
+delay added to a line the view came after 10.1s and the session after 15 to 21s. The engine answers
+the view then with no line at all, too, with an error, and what it starts next can hang. So an
+answer after more than 7s does not stop the clock of a start under way (`AccountRead`). One that
+still waits in the start queue goes on without it.
+The gateway log names the reason at info. A process shared with other chats, a remote session and a start still in
+the start queue are left alone. A `GetProfile` that hangs by itself keeps the wait described above.
+
+The next engine does not wait for the exit of the one given up (`end_given_up`), here and
+after a failed governance read. A hung engine sits out its SIGTERM, which cost 5s. Its kill runs beside the next
+start with the whole ladder of `AcpRuntime.kill`, but `GIVEN_UP_EXIT_SECS` (1s) before the
+SIGKILL, since it ran no command and mounted no server. The process stays on the PID record until
+it is gone, a kill that is not confirmed is kept as the provider's unconfirmed close, and
+the gateway's `close_all` waits for the ends under way beside the sessions'
+own shutdown and in its time, and `kirocrew chat` before each prompt, which blocks its loop. Two starts do wait: a resume, before
+its `session/load`, for the engine that was to load the same conversation (with its end not
+confirmed, this provider does not load, and the claim's start takes over); and a Bot chat with
+app tools, whose record of app servers names one start at a time, for the whole kill as before.
+
+A claim that starts a session for longer than `slot_preparing.SLOW_START_SECS` (7s, above a
+healthy start) raises `session_starting` on the slot's row while the claim is past its spawn door
+(`past_spawn_door`), so not while it waits for another turn, an ending or the allocator's start
+permit. The chat's status line, a grid
+pane's and the Ask Kiro Crew panel's then read "Starting session" in place of "Thinking" or
+"Working", until the session is there or the start failed.
 
 If the host names a required
 server before then (a re-read turned MCP back on), the ordinary wait continues

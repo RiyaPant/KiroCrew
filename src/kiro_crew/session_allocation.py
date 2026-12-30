@@ -596,6 +596,18 @@ class SessionAllocationService:
         folded = self._owner._fold_key(key)
         self.state.cwd_retracted_reservations.update(self._allocation_reservations.get(folded, ()))
 
+    def past_spawn_door(self, key: str) -> bool:
+        """Whether a start for *key* is under way, its session not registered yet.
+
+        False for a claim that only waits: for another turn, a replay or an ending. True also
+        while the start queues for the runtime's own spawn permit.
+        """
+        spawning = self.state.spawning_reservations
+        folded = self._owner._fold_key(key)
+        return bool(spawning) and any(
+            token in spawning for token in self._allocation_reservations.get(folded, ())
+        )
+
     def spawn_in_flight(self, key: str) -> str | None:
         """Why a cold start under *key* is a process the ending caller must name, or None.
 
@@ -615,10 +627,7 @@ class SessionAllocationService:
         """
         reasons: list[str] = []
         folded = self._owner._fold_key(key)
-        spawning = self.state.spawning_reservations
-        if spawning and any(
-            token in spawning for token in self._allocation_reservations.get(folded, ())
-        ):
+        if self.past_spawn_door(key):
             reasons.append("refused at registration, its provider hard-killed there")
         refused = self.state.refused_spawns.get(folded, 0)
         if refused:

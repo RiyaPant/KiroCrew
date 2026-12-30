@@ -169,18 +169,26 @@ class TestRunChatTransientRetryStreamFailure:
         return _stream, prompts
 
     @pytest.mark.parametrize(
-        ("misses", "reads_again", "stopped", "starts"),
-        [(1, True, False, 2), (9, True, False, 2), (1, False, False, 1), (1, True, True, 1)],
-        ids=["recovers", "misses-again", "shared-process", "stopped"],
+        ("misses", "reads_again", "stopped", "early", "starts"),
+        [
+            (1, True, False, "", 2),
+            (9, True, False, "", 2),
+            (1, False, False, "", 1),
+            (1, True, True, "", 1),
+            (9, True, False, "failed-while-it-waited", 1),
+            (1, True, False, "failure-noted-late", 2),
+        ],
+        ids=["recovers", "misses-again", "shared-process", "stopped", "after-early", "noted-late"],
     )
     @pytest.mark.asyncio
     async def test_a_start_that_could_not_read_the_organizations_settings_runs_once_more(
-        self, tmp_path, monkeypatch, misses, reads_again, stopped, starts
+        self, tmp_path, monkeypatch, misses, reads_again, stopped, early, starts
     ):
         """One more start inside the same turn: no second user row, no retrying row, no
-        prompt sent twice, and the model's own retries are untouched."""
+        prompt sent twice, and the model's own retries are untouched. A start ahead of the
+        message that failed while the claim waited for it was the first one."""
         from kiro_crew.acp.session_handle_mcp import KasGovernanceOffError
-        from kiro_crew.agent_sdk import start_patience
+        from kiro_crew.agent_sdk import start_tries
         from kiro_crew.dashboard import chat_runner
         from kiro_crew.dashboard.chat import _run_chat
 
@@ -194,10 +202,12 @@ class TestRunChatTransientRetryStreamFailure:
         for exc in missed.values():
             exc.new_start_reads_again = reads_again
         claims = self._sessions_failing_at(state, client, missed)
-        claim, patient = state.sessions.get_or_create.side_effect, []
+        claim, one_try = state.sessions.get_or_create.side_effect, []
 
         async def _claim(*args, **kwargs):
-            patient.append(start_patience.PATIENT.get())
+            slot._eager_spawn_failures += early == "failed-while-it-waited"
+            one_try.append(start_tries.tries_once())
+            slot._eager_spawn_failures += early == "failure-noted-late"
             return await claim(*args, **kwargs)
 
         state.sessions.get_or_create.side_effect = _claim
@@ -215,8 +225,8 @@ class TestRunChatTransientRetryStreamFailure:
 
         recovers = starts > misses
         assert len(claims) == starts
-        # The second one is not ended early, however long the engine takes.
-        assert patient == [False, True][:starts]
+        # A provider starts a hung engine twice by itself; the claim's last start, once.
+        assert one_try == [False, True][-starts if early else 0 :][:starts]
         assert len(prompts) == (1 if recovers else 0)
         told = [row["content"] for row in slot.messages if row["role"] == "error"]
         assert len(told) == (0 if recovers else 1)

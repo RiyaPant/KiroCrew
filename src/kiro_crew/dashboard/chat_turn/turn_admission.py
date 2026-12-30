@@ -1117,29 +1117,41 @@ async def _turn_admit(turn: _ChatTurn) -> _Flow | None:
     # starts projects the folder agent's hooks (``kas_project_hooks.PERSON_TURN``).
     from kiro_crew.agent_sdk.kas_project_hooks import person_turn_claim
     from kiro_crew.agent_sdk.spec_hooks_reproject import reproject_person_turn
-    from kiro_crew.agent_sdk.start_patience import patient_start
+    from kiro_crew.agent_sdk.start_tries import one_try
+    from kiro_crew.dashboard.slot_preparing import slow_start_shown
 
     async def _claim_session(wait_if_busy: bool) -> tuple[Any, bool, bool]:
         # A loop, not a call of itself: that would keep the turn alive in a cycle.
         started_again = False
-        while True:
-            try:
-                with person_turn_claim(_person_turn), patient_start(started_again):
-                    return await state.sessions.get_or_create(
-                        session_key,
-                        wait_if_busy=wait_if_busy,
-                        identity_checked=True,
-                        **_allocation_kwargs,
-                    )
-            except Exception as exc:
-                # The engine could not read the organization's settings at its start, so
-                # it had no tools (``KasGovernanceOffError``). Nothing was sent yet: one
-                # more start, in a new process, before the person is told.
-                reads_again = getattr(exc, "new_start_reads_again", False) is True
-                if started_again or not reads_again or _stop_pressed(turn):
-                    raise
-                started_again = True
-            logger.info("Slot %s: org settings unread, starting once more", slot.key)
+        failed_before = slot._eager_spawn_failures
+
+        def last_start() -> bool:
+            """As a start begins: a start ahead of the message that failed while this claim
+            waited for it was the first one."""
+            nonlocal started_again
+            started_again = started_again or slot._eager_spawn_failures > failed_before
+            return started_again
+
+        with person_turn_claim(_person_turn), slow_start_shown(state, slot, session_key):
+            while True:
+                try:
+                    with one_try(last_start):
+                        return await state.sessions.get_or_create(
+                            session_key,
+                            wait_if_busy=wait_if_busy,
+                            identity_checked=True,
+                            **_allocation_kwargs,
+                        )
+                except Exception as exc:
+                    # The engine learned nothing about the account at its start: no answer
+                    # at all (``KasStartHung``), or none about the organization's settings,
+                    # so it had no tools (``KasGovernanceOffError``). Nothing was sent yet:
+                    # one more start, in a new process, before the person is told.
+                    reads_again = getattr(exc, "new_start_reads_again", False) is True
+                    if started_again or not reads_again or _stop_pressed(turn):
+                        raise
+                    started_again = True
+                logger.info("Slot %s: account unread at the start, starting once more", slot.key)
 
     turn_timing.mark("claim_start")
     turn_timing.note(priority=getattr(_turn_priority, "value", _turn_priority))

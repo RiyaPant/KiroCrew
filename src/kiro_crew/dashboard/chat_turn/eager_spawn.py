@@ -1406,11 +1406,13 @@ async def _spawn_admitted_prefetch(
         # resumed=True observation is armed for the real turn. See
         # get_or_create's docstring.
         from kiro_crew.agent_sdk.kas_project_hooks import person_turn_claim
+        from kiro_crew.agent_sdk.start_tries import one_try
 
         try:
             # The tab's own next turn is its person's, so the start it prefetches is
-            # marked as that turn's (``kas_project_hooks.PERSON_TURN``).
-            with person_turn_claim(True):
+            # marked as that turn's (``kas_project_hooks.PERSON_TURN``). That turn starts
+            # once more after a hung start here, so neither try is the long last one.
+            with person_turn_claim(True), one_try(False):
                 _provider, is_new, resumed = await sessions.get_or_create(
                     session_key,
                     speculative=True,
