@@ -125,7 +125,7 @@ describe('a sentence given to the provider', () => {
   })
 })
 
-it.each(['duplex_not_ready', 'duplex_no_permission', 'duplex_no_answer', 'duplex_account_waits'])('a start refused with %s says so, and the next conversation asks the same provider again', code => {
+it.each(['duplex_not_ready', 'duplex_no_permission', 'duplex_no_answer', 'duplex_account_waits', 'duplex_too_many'])('a start refused with %s says so, and the next conversation asks the same provider again', code => {
   const { provider, got, closed } = open()
   act(() => provider.get({ type: 'error', code }))
   expect(got).toEqual([{ type: 'error', code }])
@@ -166,6 +166,8 @@ describe('a provider that ends while the capture runs', () => {
     act(() => { setDuplexPicked('acme', false); setDuplexPicked('acme') })
     expect(listens.current).toBe(false)
     // Another choice, or the same one made again, is asked again.
+    act(() => setDuplexPicked('acme', true, true)) // the other way to talk is one
+    expect(listens.current).toBe(true)
     act(() => { setDuplexPicked(''); setDuplexPicked('acme') })
     expect(listens.current).toBe(true)
     act(() => beginVoiceSession())

@@ -67,6 +67,8 @@ STATE_KEYS = {
     "speak_replies",
     "preview",
     "duplex_voice",
+    "voice_converses",
+    "voice_forgotten",
     "voice_input",
     "routine_due",
     "timed_stop",

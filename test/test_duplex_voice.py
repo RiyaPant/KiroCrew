@@ -340,11 +340,12 @@ async def test_it_needs_macos_the_preview_computer_use_voice_input_and_a_choice(
 
 
 @pytest.mark.asyncio
-async def test_a_third_session_waits(gateway: _Gw) -> None:
-    first, second = await gateway.open(), await gateway.open()
+async def test_one_session_too_many_waits(gateway: _Gw) -> None:
+    """A conversation and its reader, twice: a page that is loaded again."""
+    all_open = [await gateway.open() for _ in range(4)]
     assert await gateway.refusal() == 503
-    await first.close()
-    await second.close()
+    for ws in all_open:
+        await ws.close()
 
 
 # ── the owner's choice ──
@@ -624,6 +625,46 @@ async def test_a_press_that_waits_for_its_provider_never_undoes_a_later_one(
     assert (answer.status, (await answer.json())["chosen"]) == (200, "")
     assert voice_choice.read().name == ""
     assert gateway.audits == [(panel.OP_VOICE_PROVIDER, "ok"), (panel.OP_VOICE_PROVIDER, "denied")]
+
+
+@pytest.mark.asyncio
+async def test_a_press_that_waited_in_the_page_changes_no_newer_choice(
+    gateway: _Gw, provider: _Acme, monkeypatch: Patch
+) -> None:
+    put, pick = gateway.client.put, {"provider": provider.name}
+    seen = (await (await gateway.client.get(CHOICE)).json())["presses"]
+    off = await (await put(CHOICE, json={"provider": "", "over": seen - 5})).json()
+    assert off == {"chosen": "", "presses": seen + 1}  # a Turn off is never refused
+    late = await (await put(CHOICE, json={**pick, "over": seen})).json()
+    assert (late["chosen"], "presses" in late, voice_choice.read().name) == ("", False, "")
+    # Made over that one, it is the newest. With no `over` it is one of now.
+    newest = await put(CHOICE, json={**pick, "over": seen + 1})
+    assert (await newest.json())["presses"] == seen + 2
+    assert (await (await put(CHOICE, json=pick)).json())["presses"] == seen + 3
+    assert [op for _, op in gateway.audits] == ["ok", "denied", "ok", "ok"]
+    for over in (True, "1", 1.5):
+        assert (await put(CHOICE, json={**pick, "over": over})).status == 400
+
+    # Nor does it take the turn of a newer one that still asks its provider.
+    asked, answers = asyncio.Event(), asyncio.Event()
+
+    async def slow(_config: Any) -> ProviderStatus:
+        asked.set()
+        await answers.wait()
+        return ProviderStatus(True)
+
+    assert (await put(CHOICE, json={"provider": ""})).status == 200
+    monkeypatch.setattr(provider, "check", slow)
+    newer = asyncio.ensure_future(put(CHOICE, json=pick))
+    await asyncio.wait_for(asked.wait(), FALLBACK_TIMEOUT_SECS)
+    older = asyncio.ensure_future(put(CHOICE, json={**pick, "over": seen + 4}))
+    await async_wait_until(
+        lambda: gateway.audits[-1] == (panel.OP_VOICE_PROVIDER, "denied"),
+        describe=lambda: "the older one refused",
+    )
+    answers.set()
+    assert ((await older).status, (await newer).status) == (200, 200)
+    assert voice_choice.read().name == provider.name
 
 
 @pytest.mark.parametrize("first", ["pick", "off"])

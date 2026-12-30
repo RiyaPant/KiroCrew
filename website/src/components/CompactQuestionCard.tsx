@@ -74,12 +74,14 @@ export interface CompactQuestionCardProps {
   onDraftChange?: (answers: DraftAnswers) => void
   /** The head row's first control, in the slot: the run's Stop. */
   lead?: ReactNode
+  /** A voice speaks: the count of the pages is told after it. */
+  quiet?: boolean
   /** The page to open at, else the first question with no answer, and the page on screen. */
   at?: number
   onPage?: (page: number) => void
 }
 
-function CompactQuestionCard({ questions, askId, onSubmit, draftAnswers, onDismiss, busy = false, closed = false, onDraftChange, lead, at, onPage }: CompactQuestionCardProps) {
+function CompactQuestionCard({ questions, askId, onSubmit, draftAnswers, onDismiss, busy = false, closed = false, onDraftChange, quiet = false, lead, at, onPage }: CompactQuestionCardProps) {
   useLanguageGeneration() // memo() bails out of the provider-level repaint; subscribe directly
   const [turn, setTurn] = useState(0)
   const press = usePressArm(turn)
@@ -87,6 +89,9 @@ function CompactQuestionCard({ questions, askId, onSubmit, draftAnswers, onDismi
   const card = useQuestionCard({ questions, onSubmit, draftAnswers, busy, onDraftChange, ready: press.ready, ownsEnter: true, resumes: true, at })
   const { q, page, paged, isLast, selections, questionTextId, selectionRuleId, allAnswered, unansweredCount } = card
   if (turn !== page) setTurn(page)
+  // What the live region holds changes only once no voice speaks.
+  const [told, setTold] = useState(page)
+  if (!quiet && told !== page) setTold(page)
   useEffect(() => { onPage?.(page) }, [onPage, page])
   const dismissHintId = `${useId()}-dismiss`
   const choiceId = `${useId()}-choice`
@@ -140,7 +145,7 @@ function CompactQuestionCard({ questions, askId, onSubmit, draftAnswers, onDismi
             {/* Announced on change, with the question's words: it swaps without a
                 focus move. */}
             <span aria-live="polite" aria-atomic="true" className="tabular-nums select-none">
-              <span className="sr-only">{i18nT('components.questionCard.question_x_of_y', { current: page + 1, total: questions.length })} {q.question}</span>
+              <span className="sr-only">{i18nT('components.questionCard.question_x_of_y', { current: told + 1, total: questions.length })} {questions[told]?.question}</span>
               <span aria-hidden="true">{fmtNumber(page + 1)}/{fmtNumber(questions.length)}</span>
             </span>
             <IconButton
@@ -259,7 +264,7 @@ function CompactQuestionCard({ questions, askId, onSubmit, draftAnswers, onDismi
           </p>
         )}
         {/* Always mounted, so the live region is there before the count lands in it. */}
-        <p aria-live="polite" className="-mt-1 pr-2 pb-2 pl-(--da-words) text-[12px] leading-4 text-muted empty:hidden" data-testid="custom-answer-chars-left">
+        <p aria-live={quiet ? 'off' : 'polite'} className="-mt-1 pr-2 pb-2 pl-(--da-words) text-[12px] leading-4 text-muted empty:hidden" data-testid="custom-answer-chars-left">
           {atLimit
             ? i18nT('components.questionCard.answer_at_limit', { count: answerLimit })
             : showCharsLeft && i18nT('components.questionCard.chars_left', { count: answerLimit - customLength })}

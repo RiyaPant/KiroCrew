@@ -23,7 +23,7 @@ const LONGEST = 'duplex_max_duration'
 
 /** Why a provider did not start, where the page has words for it. Each names what to do, so the
  *  next conversation asks the same provider again. */
-const START_CODES: ReadonlySet<unknown> = new Set(['duplex_not_ready', 'duplex_no_permission', 'duplex_no_answer', 'duplex_account_waits'])
+const START_CODES: ReadonlySet<unknown> = new Set(['duplex_not_ready', 'duplex_no_permission', 'duplex_no_answer', 'duplex_account_waits', 'duplex_too_many'])
 
 /** The gateway's own close, once it relayed the last words. */
 const CLEAN_CLOSE = 1000
@@ -48,6 +48,8 @@ interface Asked {
 
 /** The panel's newest State: the provider the owner picked, by name, or ''. */
 let picked = ''
+/** Whether its model talks by itself, over sockets of its own (`liveConversation.ts`). */
+let talks = false
 /** Whether a session over it could open now: Computer Use is on. */
 let usable = false
 /** A picked provider that failed or ended by itself: speech-to-text listens in its place
@@ -75,13 +77,18 @@ export function onListeningOff(listener: (longest: boolean) => void): () => void
   return () => { enders.delete(listener) }
 }
 
-/** The saved choice, and whether it is *canOpen* now: only another name is another choice. */
-export function setDuplexPicked(name: string, canOpen = true): void {
-  if (picked === name && usable === canOpen) return
-  if (picked !== name) skipped = ''
+/** The saved choice, and whether it is *canOpen* now: another name, or the other way to talk
+ *  (*byItself*), is another choice. A session open by now ends when that one is picked: what it
+ *  heard would still go to the panel's chat. */
+export function setDuplexPicked(name: string, canOpen = true, byItself = false): void {
+  if (picked === name && usable === canOpen && talks === byItself) return
+  if (picked !== name || talks !== byItself) skipped = ''
+  const ends = byItself && !talks && inUse !== null
   picked = name
+  talks = byItself
   usable = canOpen
   listeners.forEach(tell => tell())
+  if (ends) enders.forEach(end => end(false))
 }
 
 /** Whether listening needs no speech-to-text of its own: the open session runs over a
