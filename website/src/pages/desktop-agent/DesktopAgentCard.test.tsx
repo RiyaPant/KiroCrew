@@ -160,16 +160,6 @@ describe('DesktopAgentCard: each step', () => {
     expect(screen.queryByTestId('desktop-agent-turn-on-computer-use')).toBeNull()
   })
 
-  it('the Computer Use step names what the person keeps, on one line under it, off and on', async () => {
-    installBridge()
-    const { rerender, props } = renderCard({ computerUseOn: false })
-    const hint = await screen.findByTestId('desktop-agent-step-computer-use-hint')
-    expect(hint).toHaveTextContent(/^Stop it anytime, or click or type in the app it uses to pause it$/)
-    expect(within(screen.getByTestId('desktop-agent-step-computer-use')).getAllByTestId(/-hint$/)).toHaveLength(1)
-    rerender(<DesktopAgentCard {...props} computerUseOn />)
-    expect(screen.getByTestId('desktop-agent-step-computer-use-hint')).toHaveTextContent(/^Stop it anytime/)
-  })
-
   it('once on, the Computer Use step shows Turn off, which makes the switch\'s own save, Computer Use off', async () => {
     installBridge()
     const { rerender, props } = renderCard({ computerUseOn: true })
@@ -289,7 +279,7 @@ describe('DesktopAgentCard: each step', () => {
     expect(screen.queryByTestId('permissions-card')).toBeNull()
   })
 
-  it('Screenshots from Ask Kiro Crew requests is off by default and writes the keystone leaf, its own switch beside the Screen Recording row', async () => {
+  it('Screenshots from Ask Kiro Crew requests shows the gateway\'s answer and writes the keystone leaf, its own switch beside the Screen Recording row', async () => {
     installBridge()
     installGrantBridge()
     const { props } = renderCard()
@@ -300,6 +290,8 @@ describe('DesktopAgentCard: each step', () => {
     const row = document.querySelectorAll<HTMLElement>(`[data-setting-key="${DESKTOP_AGENT_SCREENSHOTS_HIGHLIGHT_ANCHOR}"]`)
     expect(row).toHaveLength(1)
     expect(within(row[0]).getAllByRole('switch')).toEqual([toggle])
+    // One short line, on the row itself and behind no icon.
+    expect(within(row[0]).getByText('Never windows with a password field')).toBeVisible()
     // The Screen Recording row shows whatever the switch says.
     expect(await screen.findByTestId('permissions-row-screen_recording')).toBeInTheDocument()
     fireEvent.click(toggle)

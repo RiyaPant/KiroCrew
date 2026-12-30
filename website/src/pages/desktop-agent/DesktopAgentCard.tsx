@@ -38,16 +38,13 @@ export interface DesktopAgentCardProps {
 
 /** One setup step: its title (and a hint line under it), a check once done,
  *  and its buttons: *children* while it is not done, *undo* once it is. */
-function Step({ title, hint, done, testId, undo, children }: { title: string; hint?: string; done: boolean; testId: string; undo?: ReactNode; children?: ReactNode }) {
+function Step({ title, done, testId, undo, children }: { title: string; done: boolean; testId: string; undo?: ReactNode; children?: ReactNode }) {
   const actions = done ? undo : children
   return (
     <div className="flex items-center justify-between gap-2 py-1.5" data-testid={testId} data-done={done ? 'true' : 'false'}>
       <div className="flex min-w-0 items-center gap-1.5 text-[13px] text-text">
         {done && <Check size={14} className="shrink-0 text-ok-text" aria-hidden="true" />}
-        <div className="min-w-0">
-          <div>{title}</div>
-          {hint && <div className="text-[12px] text-muted" data-testid={`${testId}-hint`}>{hint}</div>}
-        </div>
+        <div className="min-w-0">{title}</div>
         {done && <span className="sr-only">{i18nT('desktopAgent.card.done')}</span>}
       </div>
       {actions && <span className="flex shrink-0 items-center gap-2">{actions}</span>}
@@ -160,7 +157,6 @@ export default function DesktopAgentCard(props: DesktopAgentCardProps) {
         <div data-testid="desktop-agent-card">
           <Step
             title={i18nT('desktopAgent.card.step_computer_use')}
-            hint={i18nT('desktopAgent.card.step_computer_use_hint')}
             done={computerUseOn}
             testId="desktop-agent-step-computer-use"
             undo={<SetComputerUse on={false} saving={saving} locked={computerUseLocked} onSave={onSave} />}
@@ -190,7 +186,7 @@ export default function DesktopAgentCard(props: DesktopAgentCardProps) {
             {/* no-config-key: keystone computer_use.json leaf, not a config path */}
             <SettingsToggle
               label={i18nT('desktopAgent.card.screenshots')}
-              hint={i18nT('desktopAgent.card.screenshots_tip')}
+              description={i18nT('desktopAgent.card.screenshots_tip')}
               checked={screenshots}
               onChange={setScreenshots}
               disabled={saving || !state}

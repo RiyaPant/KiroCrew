@@ -149,7 +149,11 @@ export function panelScenes(kit) {
         await cross(page, true)
       },
     },
-    { name: 'panel-paused', ...running, state: agentState({ state: 'paused', reason: 'takeover', target_app: 'Notes' }), view0: 'mark', keepPointer: true, act: over, check: page => shows(page, 'stop', 'resume') },
+    { name: 'panel-paused', ...running, state: agentState({ state: 'paused', reason: 'person', target_app: 'Notes' }), view0: 'mark', keepPointer: true, act: over, check: page => shows(page, 'stop', 'resume') },
+    {
+      name: 'panel-waiting', ...running, state: agentState({ state: 'running', target_app: 'Notes', waiting: 'Notes' }), view0: 'mark',
+      check: async page => { await text(page, 'run-label', 'Waiting while you use Notes'); await lacks(page, 'resume') },
+    },
     {
       name: 'panel-card-waits', ...running, view0: 'mark',
       act: async (page, ctl) => { await page.waitForTimeout(800); ctl.push('chat_message', onSlot(TYPE_CARD)); await page.locator('[data-testid="desktop-agent-icon-mark"][data-mark="needs"]').waitFor({ timeout: 10_000 }) },

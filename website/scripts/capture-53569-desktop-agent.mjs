@@ -70,7 +70,7 @@ const chatRow = {
 
 /** `GET /api/computer-use/desktop-agent`, as `readDesktopAgentState` reads it. */
 const agentState = (run = {}, more = {}) => ({
-  available: true, reason: '', screenshots: false, speak_replies: false, preview: true,
+  available: true, reason: '', screenshots: true, speak_replies: false, preview: true,
   slot: SLOT, session_key: 'session-1',
   run: { state: 'idle', reason: '', target_app: '', ...run },
   ...more,
@@ -393,7 +393,7 @@ const cuConfig = (over = {}) => ({
   allowed_apps: [], extra_denied_apps: [],
   permissions: { accessibility: 'missing', screen_recording: 'missing', responsible: { kind: 'app', name: 'Kiro Crew' } },
   limits: { max_tree_nodes: [1, 5000], screenshot_max_px: [320, 4096] },
-  desktop_agent_screenshots: false,
+  desktop_agent_screenshots: true,
   ...over,
 })
 const cuSetup = enabled => ({
@@ -486,20 +486,9 @@ const SETTINGS_FRAMES = [
         const tip = await page.getByTestId(`permissions-hint-${grant}`).getByRole('button', { name: 'More information' }).getAttribute('title')
         assert(`${grant}: an info tip on its name`, tip === GRANT_HINT[grant], tip)
       }
-      assert('renamed switch', (await page.getByTestId('desktop-agent-card').innerText()).includes('Screenshots from Ask Kiro Crew requests'))
-    },
-  },
-  {
-    name: 'setup-card-screenshots-tip', tab: 'computer-use',
-    bridge: { mic: 'not-determined' },
-    act: async page => {
-      const row = page.getByTestId('desktop-agent-card').locator('[data-settings-hint]').first()
-      await row.hover()
-      await page.getByRole('tooltip').first().waitFor({ timeout: 5_000 })
-    },
-    check: async page => {
-      const tip = (await page.getByRole('tooltip').first().innerText()).trim()
-      assert('the tip says how it differs from Attach screenshots', tip.includes('Attach screenshots') && tip.includes('Ask Kiro Crew'), tip)
+      const card = await page.getByTestId('desktop-agent-card').innerText()
+      assert('renamed switch', card.includes('Screenshots from Ask Kiro Crew requests'))
+      assert('its one line, with no icon to open', card.includes('Never windows with a password field'))
     },
   },
   {

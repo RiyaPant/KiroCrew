@@ -31,8 +31,8 @@ and capture work, and all audit happen here. That split is not stylistic:
 1c. the desktop agent's hold (:mod:`kiro_crew.computer_use.desktop_agent`), for a
    desktop agent caller's mutating verb only: it runs only while the person's run is
    going, and only for that run's own desktop chat and its sub-agents. The person's
-   Stop refuses it ("Stopped by the person."), a Pause or takeover refuses it ("Paused
-   by the person."), and no run at all, another chat's run, or a caller whose key no
+   Stop refuses it ("Stopped by the person."), their Pause refuses it ("Paused by the
+   person."), and no run at all, another chat's run, or a caller whose key no
    transport attested refuses it ("The desktop request has ended …"), before a window
    is listed: an unattested key is a desktop caller while a desktop turn is live, and
    has no root in any state. One reading (``desktop_agent.desktop_caller``) of the
@@ -186,6 +186,7 @@ from kiro_crew.computer_use.tools_shape import (
 )
 from kiro_crew.computer_use.types import (
     ANCHOR_LAUNCH_TARGET,
+    CLICK_METHOD_ACCESSIBILITY,
     CLICK_METHOD_SKY_CLICK,
     DEFAULT_SCROLL_PAGES,
     ERR_UNKNOWN_KEY,
@@ -217,6 +218,7 @@ from kiro_crew.computer_use.types import (
     LaunchIdentity,
     PolicyConfig,
     PolicyStateError,
+    Snapshot,
     SnapshotRequest,
     StaleIndex,
     with_resend_note,
@@ -249,6 +251,7 @@ REFRESH_UNAVAILABLE = (
 #: Ends a drift or stale refusal that carries the window read again, in place of the
 #: instruction to read it, and heads the tree under it.
 REFUSAL_READ_AGAIN = "Nothing was done. The window as it is now follows; act on its indices."
+_READ_MEANWHILE = "The window was read again while this call waited for the person to finish."
 REFUSAL_STATE_HEADER = "{refusal}\n\nCurrent state:"
 ERR_UNKNOWN_TOOL = "unknown computer-use tool '{tool}'."
 ERR_INTERNAL = "computer use failed unexpectedly; see the gateway log for details."
@@ -309,6 +312,9 @@ _ELEMENT_REQUIRED_TOOLS: frozenset[str] = frozenset(
         TOOL_PERFORM_ACTION,
     }
 )
+
+# The verbs that never take the keys or the pointer, whatever window has them.
+_HANDLESS_TOOLS: frozenset[str] = frozenset({TOOL_SET_VALUE, TOOL_SCROLL, TOOL_PERFORM_ACTION})
 
 # Tools that run ``policy.check_input_target``'s SECURE-FIELD refusal.
 #
@@ -552,12 +558,14 @@ def _dispatch(
     # (3) CACHED ELEMENT LOOKUP — in-memory, so the gate can bound the addressed
     #     element's role and subrole. Its refusals are deferred (see below).
     rec: "ElementRec | None" = None
+    read: "Snapshot | None" = None
     deferred: "StaleIndex | None" = None
     if target is not None and tool_name in _ELEMENT_SCOPED_TOOLS:
         raw_index = clean.get(ARG_ELEMENT_INDEX)
         if isinstance(raw_index, int):
             try:
-                rec = svc.element(svc.cached(target, session_key=session_key), raw_index)
+                read = svc.cached(target, session_key=session_key)
+                rec = svc.element(read, raw_index)
             except StaleIndex as exc:
                 # DEFERRED, not raised: "no state for 'Finder'" would confirm the
                 # app exists and is reachable to a caller governance is about to
@@ -669,14 +677,16 @@ def _dispatch(
         and request.button == MOUSE_BUTTON_LEFT
         and request.count <= 2
     )
+    behind: "Callable[[], str | None]" = lambda: None
     if skyable and target is not None and request is not None and request.moves_pointer:
-        behind = desktop_agent.click_behind_refusal(
-            target.window_key, functools.partial(svc.frontmost, target)
+        behind = functools.partial(
+            desktop_agent.click_behind_refusal,
+            target.window_key,
+            functools.partial(svc.frontmost, target),
         )
-        if behind:
-            return _static_refusal(
-                behind, session_key=session_key, agent=agent, tool_name=tool_name
-            )
+    refused = behind()
+    if refused:
+        return _static_refusal(refused, session_key=session_key, agent=agent, tool_name=tool_name)
 
     # (6) DEFERRED SNAPSHOT-FRESHNESS REFUSAL — now that the call is authorized.
     #     A snapshot this session held that expired is read again, audited as a read.
@@ -694,6 +704,103 @@ def _dispatch(
             )
         raise deferred
 
+    # (6b) THE DESKTOP AGENT'S WAIT FOR THE PERSON: while they type or click in the very app,
+    #      the call waits here, before anything of the window is read, and goes on by itself.
+    #      The driver asks all of it once more right before it acts. An action that takes neither the
+    #      keys nor the pointer minds only the window that they are in.
+    still: "Callable[[], str | None]" = lambda: None
+    if desktop:
+        still = functools.partial(desktop_agent.admitted_refusal, tool_name, caller, run)
+    over = still
+    kept_back: "list[str]" = []  # why the driver's last look let nothing be sent
+    if desktop and target is not None:
+        handless = tool_name in _HANDLESS_TOOLS or (
+            isinstance(request, ClickRequest) and request.method == CLICK_METHOD_ACCESSIBILITY
+        )
+        beside: "Callable[[], bool]" = lambda: False
+        if handless:
+            beside = functools.partial(svc.keys_elsewhere, target)
+        by_point = isinstance(request, DragRequest) or request is not None and request.point
+        # The read that the call was made from. Another call can read the window during the wait.
+        last_read = functools.partial(
+            svc.index.held, target.window_key, session_key=session_key, turn=active_turn()
+        )
+        read = read or last_read()
+        since = functools.partial(
+            desktop_agent.point_refusal,
+            target,
+            in_front=read is None or read.in_front is not False,
+        )
+        point_old: "Callable[[], str | None]" = lambda: None
+        if by_point:
+            point_old = functools.partial(
+                since, time.monotonic() if read is None else read.captured_at
+            )
+        busy = desktop_agent.person_wait(target, still, beside)
+        if not busy and request is not None and request.moves_pointer:
+            busy = desktop_agent.pointer_refusal()  # the wait does not see a mouse that moves
+        busy = busy or point_old()
+        # The owner can have changed any of it while the call waited.
+        state = enable_state.load_state()
+        if not enable_state.is_enabled(state, audit_tool="computer_use_dispatch"):
+            busy = REFUSAL_DISABLED
+        cfg = enable_state.load_policy_config(state)
+        keep_screen_awake = enable_state.keep_screen_awake(
+            state, audit_tool="computer_use_keep_screen_awake"
+        )
+        busy = busy or policy.check_app(target, cfg, verify_anchor=verify_anchor)
+        if busy:
+            return _refusal(
+                busy, session_key=session_key, agent=agent, app=app, tool_name=tool_name
+            )
+        if rec is not None or by_point:
+            try:
+                if last_read() is not read:
+                    budget = None if read is None else read.walk_budget
+                    raise ReadAgain(_READ_MEANWHILE, budget=budget)
+                if rec is not None:
+                    svc.cached(target, session_key=session_key)
+            except ReadAgain as exc:
+                # The read that the element was chosen from expired while the call waited, or
+                # another call read the window: its elements can have other numbers, and a point
+                # would be held to a window that its caller never saw.
+                _audit_allowed(session_key, agent, tool_name, target)
+                return _refusal_with_state(
+                    exc,
+                    svc,
+                    target,
+                    session_key=session_key,
+                    agent=agent,
+                    app=app,
+                    tool_name=tool_name,
+                )
+        hands = functools.partial(desktop_agent.person_refusal, target, still, beside)
+        moves = request is not None and request.moves_pointer
+        goes_on, looked_at = still, time.monotonic()
+
+        def last_look() -> "str | None":
+            # The driver asks this once more after its own look at the app, which can take a
+            # moment. The app is asked again only when the person did something since.
+            why = desktop_agent.pointer_refusal(mine=True) if moves else None
+            if not why and desktop_agent.point_refusal(target, looked_at, in_front=True):
+                why = hands() or (since(looked_at) if by_point else None)
+            why = why or goes_on()
+            if why:
+                kept_back.append(why)
+            return why
+
+        def at_the_act() -> "str | None":
+            nonlocal looked_at
+            looked_at = time.monotonic()
+            # What asks the app comes first, and whether the run goes on comes last again: a
+            # Stop can fall into the time an answer takes.
+            why = behind() or hands() or point_old()
+            if why:
+                kept_back.append(why)
+            return why or last_look()
+
+        still, over = at_the_act, last_look
+
     _audit_allowed(session_key, agent, tool_name, target)
     if request is not None and request.moves_pointer:
         # A SECOND audit record, naming the method, on the ALLOW path. The generic
@@ -708,7 +815,6 @@ def _dispatch(
             app_label="" if target is None else target.label,
         )
     if desktop and target is not None:
-        # The takeover poll watches the app the run last acted on.
         desktop_agent.note_target(target.name, target.pid)
     try:
         # Every session's pointer-moving call, the only kind that posts to the HID
@@ -722,7 +828,7 @@ def _dispatch(
             around = desktop_agent.own_input()
         elif skyable and target is not None and request is not None:
             if request.method == CLICK_METHOD_SKY_CLICK:
-                around = desktop_agent.sky_clicking(target.window_key, run)
+                around = desktop_agent.sky_clicking(target.window_key, run, kept_back)
         with around:
             return _run(
                 tool_name,
@@ -738,9 +844,8 @@ def _dispatch(
                 verify_anchor,
                 keep_screen_awake=keep_screen_awake,
                 desktop=desktop,
-                held=lambda: (
-                    desktop_agent.admitted_refusal(tool_name, caller, run) if desktop else None
-                ),
+                held=still,
+                over=over,
             )
     except ReadAgain as exc:
         # A drift found before anything acted: refused, and the window read again.
@@ -767,11 +872,12 @@ def _run(
     keep_screen_awake: bool = False,
     desktop: bool = False,
     held: "Callable[[], str | None]" = lambda: None,
+    over: "Callable[[], str | None]" = lambda: None,
 ) -> str:
     """Execute an authorized tool. Never reached before the gate has said yes.
 
     *desktop*: step 1c held this call as a desktop agent session's and let it through.
-    *held* asks step 1c again, for a driver about to reach the app.
+    *held* asks steps 1c and 6b again, for a driver about to reach the app.
     """
     if tool_name == TOOL_END_TURN:
         # Scoped to the calling session: a model ending ITS turn must not drop
@@ -852,9 +958,8 @@ def _run(
         _audit_focus_take(tool_name, text, launched, session_key=session_key, agent=agent)
         if desktop:
             # Launch is the one mutating verb with no target before it runs, so the
-            # app it started becomes the one the takeover poll watches here. Step
-            # 1c's answer, not a second reading: only a caller the hold let through
-            # names the run's target.
+            # app it started becomes the run's here. Step 1c's answer, not a second
+            # reading: only a caller the hold let through names the run's target.
             desktop_agent.note_target(launched.name, launched.pid)
         # No third ``check_app`` here: ``refuse_launched`` above already applied it to this
         # exact ``AppRef``, inside the driver and before the launch reported success, so a
@@ -1006,6 +1111,8 @@ def _run(
     perform = functools.partial(_perform, budget=req, session_key=session_key)
     served = served_call.ServedCall(
         refusal=held,
+        over=over,
+        waits=desktop,
         borrowed=functools.partial(
             gate.audit_focus_borrow,
             tool_name,

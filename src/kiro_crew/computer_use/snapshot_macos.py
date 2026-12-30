@@ -52,6 +52,7 @@ from typing import Iterator, NamedTuple
 
 from kiro_crew import platform_compat
 from kiro_crew.computer_use import (
+    apps_macos,
     item_list_macos,
     macos_ffi,
     other_space_macos,
@@ -342,9 +343,14 @@ def build_snapshot(app: AppRef, req: SnapshotRequest) -> Snapshot:
     # A fresh read decides anew which rows of a list it reads.
     req = replace(req, rows=None)
     shown = other_space_macos.is_shown(app.window_id, app.pid)
+    # Before the first read: what the person does during the walk makes it old (``point_refusal``).
+    # monotonic, never wall clock: a clock adjustment must not be able to make a stale snapshot
+    # look fresh (or a fresh one look expired).
+    began = time.monotonic()
     with macos_ffi.ax_read_scope(), macos_ffi.ax_application(app.pid) as app_elem:
         if not app_elem:
             raise _no_connection(app)
+        in_front = apps_macos.holds_the_front(app_elem, app.pid)
 
         window, err = _frontmost_window(
             app_elem, window_id=app.window_id, window_title=app.window_title, exact=bool(app.named)
@@ -417,9 +423,8 @@ def build_snapshot(app: AppRef, req: SnapshotRequest) -> Snapshot:
                     app=app,
                     elements=elements,
                     window_title=macos_ffi.ax_str(window, AX_TITLE),
-                    # monotonic, never wall clock: a clock adjustment must not be able
-                    # to make a stale snapshot look fresh (or a fresh one look expired).
-                    captured_at=time.monotonic(),
+                    captured_at=began,
+                    in_front=in_front,
                     truncated=stats.truncated,
                     depth_truncated=stats.depth_truncated,
                     walk_stop=stats.stop,

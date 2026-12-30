@@ -405,6 +405,11 @@ class ComputerUseBackend(abc.ABC):
         """
         return None
 
+    def keys_elsewhere(self, app: AppRef) -> bool:
+        """Whether *app*'s keys are known to go to another of its windows than this one.
+        Must never raise. The default is no: not known."""
+        return False
+
     #: True when the driver itself refuses a point another window owns, with an
     #: occlusion-aware OS hit test (the native macOS and Windows drivers), or by
     #: refusing every point (the native Linux driver on a Wayland session with no

@@ -174,6 +174,14 @@ class TestBuildSnapshot:
         snap = snapshot_macos.build_snapshot(_APP, _req())
         assert before <= snap.captured_at <= time.monotonic()
 
+    @pytest.mark.parametrize("front", [True, False, None])
+    def test_a_snapshot_says_whether_the_app_was_in_front(self, fakes: _Fakes, front):
+        """What the person did there since makes a point of it old, wherever they are now."""
+        _stage_window(fakes, children=[{"role": "AXButton", "title": "Go"}])
+        if front is not None:
+            fakes.ax.attrs[(_H_ELEMENT, "AXFrontmost")] = fakes.new_bool(front)
+        assert snapshot_macos.build_snapshot(_APP, _req()).in_front is front
+
     def test_secure_subrole_is_detected_and_its_value_never_escapes(self, fakes: _Fakes):
         """The password-field case, asserted in both directions.
 

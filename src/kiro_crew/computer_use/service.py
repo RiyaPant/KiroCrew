@@ -626,6 +626,14 @@ class ComputerUseService:
             logger.debug("frontmost probe failed", exc_info=True)
             return None
 
+    def keys_elsewhere(self, app: AppRef) -> bool:
+        """The backend's :meth:`~.backend.ComputerUseBackend.keys_elsewhere`; no when it fails."""
+        try:
+            return self.backend.keys_elsewhere(app)
+        except Exception:
+            logger.debug("key window probe failed", exc_info=True)
+            return False
+
     def front_take(self, app: AppRef, before: "bool | None", detail: str) -> str:
         """*detail*, with the take said and carried when *app* came to the front.
 

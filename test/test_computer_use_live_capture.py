@@ -119,6 +119,7 @@ class Desk:
         monkeypatch.setattr(session_macos, "dispatch_cause", lambda: None)
         monkeypatch.setattr(snapshot_macos, "build_snapshot", self._walk)
         monkeypatch.setattr(macos_ffi, "window_identity", self._read)
+        monkeypatch.setattr(macos_ffi, "preflight_screen_capture", lambda: True)
         monkeypatch.setattr(macos_ffi, "capture_window_jpeg", self._encode)
         monkeypatch.setattr(macos_ffi, "shots_dir_default", lambda: str(spool))
         monkeypatch.setattr(capture_macos, "persist_jpeg", self._persist)

@@ -873,9 +873,8 @@ def seconds_since_input(event_type: int) -> float:
     """Seconds since the last event of *event_type*, at this Mac or over Screen Sharing.
 
     ``CGEventSourceSecondsSinceLastEventType`` on both tables of
-    :data:`INPUT_SOURCE_STATES`, the newer of the two, for the desktop agent's takeover
-    poll and pointer rule and for a drawing's touch watch. Raises when the frameworks
-    cannot be bound or either answer is not a finite number of seconds, so a caller that
+    :data:`INPUT_SOURCE_STATES`, the newer of the two, for the desktop agent's
+    wait for the person and its pointer rule. Raises when the frameworks cannot be bound or either answer is not a finite number of seconds, so a caller that
     cannot read the clock treats the person as active.
     """
     libs = _frameworks()

@@ -60,6 +60,7 @@ REASON_MINIMIZED = "minimized"
 REASON_BLANK = "blank"
 REASON_DENIED_APP = "denied_app"
 REASON_OBSERVATION_WITHHELD = "observation_withheld"
+REASON_NO_SCREEN_RECORDING = "no_screen_recording"
 REASON_NOT_DRIVING = "not_driving"
 REASON_NOT_WATCHED = "not_watched"
 REASON_CONSENT_PENDING = "consent_pending"
@@ -84,6 +85,7 @@ PAUSE_REASONS = frozenset(
         REASON_BLANK,
         REASON_DENIED_APP,
         REASON_OBSERVATION_WITHHELD,
+        REASON_NO_SCREEN_RECORDING,
         REASON_NO_DESKTOP_SESSION,
         REASON_SCREEN_LOCKED,
         REASON_NOT_RESPONDING,

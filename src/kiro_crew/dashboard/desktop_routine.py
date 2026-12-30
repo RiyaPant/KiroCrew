@@ -5,7 +5,7 @@ from the person's own request in the desktop agent's panel can set it (:func:`re
 whatever approval that chat's own mode asks for; no further card is shown.
 
 When it is due the scheduler hands it over (:func:`fire`). It opens a new chat of the panel, as
-New does, and is a run of the one hold there, so Stop, the takeover pause, sub-agents and cards
+New does, and is a run of the one hold there, so Stop, Pause, sub-agents and cards
 are those of a request the person made. It never waits: with a request of the person's going,
 or nothing on screen to stop it by, it is skipped, and the job's history says why.
 """
@@ -159,7 +159,7 @@ async def fire(
     slot = _new_chat(state, job)
     now = agent.hold.snapshot()
     seen, no_app = (now.stops, now.pauses), desk.PromptFront()
-    run = agent.start(slot, seen, no_app, screenshots=facts.screenshots, routine=True)
+    run = agent.start(slot, seen, no_app, screen=facts.screen, routine=True)
     if run is None:
         return SKIPPED, "Not run: Kiro Crew was stopping"
     if left is not None:  # as New does with the chat it leaves
