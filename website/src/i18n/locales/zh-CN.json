@@ -19424,6 +19424,8 @@
         "approve_your_code_sso_for": "使用你的公司 SSO 账户批准 {{name}} 的代码",
         "auto_connect": "自动连接团队",
         "auto_connect_desc": "开启后，打开网页应用时会自动连接所有团队，并在你切回该标签页时重新连接。关闭后，仅在切换到某个团队时才连接它。",
+        "use_remote_crew": "使用远程 Crew",
+        "use_remote_crew_hint": "关闭会隐藏你的 SSH 和 SSM Crew；其会话会继续运行，你可以在这里重新打开。",
         "awaiting_sign_in": "等待你确认",
         "awaiting_sign_in_progress": "等你登录 · 第 {{current}}/{{total}} 步",
         "aws_cli_refused": "未检查你的 AWS 凭证。{{diagnosis}}",

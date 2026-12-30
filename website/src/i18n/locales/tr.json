@@ -20096,6 +20096,8 @@
         "approve_your_code_sso_for": "{{name}} için kodu şirket SSO hesabınızla onaylayın",
         "auto_connect": "Ekiplere otomatik bağlan",
         "auto_connect_desc": "Açıkken, web uygulamasını açmak tüm ekipleri otomatik olarak bağlar ve sekmeye döndüğünüzde yeniden bağlar. Bir ekibe yalnızca ona geçtiğinizde bağlanmak için kapatın.",
+        "use_remote_crew": "Uzak Ekip'i kullan",
+        "use_remote_crew_hint": "Kapalıyken SSH ve SSM ekipleriniz gizlenir; ekiplerin oturumları çalışmaya devam eder ve buradan yeniden açabilirsiniz.",
         "awaiting_sign_in": "Onayınız bekleniyor",
         "awaiting_sign_in_progress": "Oturum açmanız bekleniyor · {{current}}/{{total}}",
         "aws_check_apparmor_userns": "Bu bilgisayardaki bir AppArmor ayarı aws komutunun korumalı alanını engellediği için AWS denetimi çalıştırılamadı. Kimlik bilgileriniz denetlenmedi. Düzeltmek için bu komutu bu bilgisayardaki bir terminalde çalıştırın (sudo parolanızı ister), ardından {{productName}} uygulamasını yeniden başlatıp yeniden denetleyin.",

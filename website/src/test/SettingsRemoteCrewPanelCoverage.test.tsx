@@ -74,6 +74,9 @@ vi.mock('../api/client', () => {
 // The real helper falls back to a textarea + execCommand when the Clipboard API
 // is absent, and happy-dom implements neither — the fallback would reject and
 // surface as an unhandled rejection, which reddens CI with a green summary.
+// The real owner-only hold (integration/setup.ts reads an unanswered viewer as the owner):
+// every case here answers the owner check, and one fails it.
+vi.unmock('../hooks/sharedCrew/useOwnerOnlyAction')
 vi.mock('../utils/clipboard', () => ({
   // Resolves `true` like the real helper: the panel now branches on the boolean
   // and reports a failed copy instead of painting "Copied" unconditionally.
@@ -967,9 +970,10 @@ describe('RemoteCrewPanel — disabled feature gate', () => {
     const u = setup()
     renderWithProviders(<RemoteCrewPanel />)
 
-    const enable = await screen.findByRole('button', { name: /Enable remote crew management/ })
+    const enable = await screen.findByRole('switch', { name: /Use Remote Crew/ })
+    expect(enable).toHaveAttribute('aria-checked', 'false')
     await u.click(enable)
-    await waitFor(() => expect(screen.getByRole('button', { name: /Enabling/ })).toBeDisabled())
+    await waitFor(() => expect(screen.getByRole('switch', { name: /Use Remote Crew/ })).toHaveAttribute('aria-busy', 'true'))
     expect(api.patchConfig).toHaveBeenCalledWith('instances.enabled', true)
 
     release({ ok: true })
@@ -991,7 +995,8 @@ describe('RemoteCrewPanel — disabled feature gate', () => {
     expect(remoteCrew).toHaveAttribute('aria-checked', 'true')
     await u.click(remoteCrew)
     expect(api.patchConfig).toHaveBeenCalledWith('instances.enabled', false)
-    expect(await screen.findByRole('button', { name: /Enable remote crew management/ }, { timeout: 5_000 })).toBeInTheDocument()
+    // The same switch, now off, in the same Settings section, under the off card's restart note.
+    await waitFor(() => expect(within(screen.getByTestId('remote-crew-settings')).getByRole('switch', { name: 'Use Remote Crew' })).toHaveAttribute('aria-checked', 'false'), { timeout: 5_000 })
     expect(screen.getByRole('status')).toHaveTextContent(/Disabled in config\. Restart the gateway/)
   })
 
@@ -1005,9 +1010,164 @@ describe('RemoteCrewPanel — disabled feature gate', () => {
     renderWithProviders(<RemoteCrewPanel />)
 
     await u.click(await screen.findByRole('switch', { name: 'Use Remote Crew' }))
-    await waitFor(() => expect(api.listInstances).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(screen.queryByRole('switch', { name: 'Use Remote Crew' })).toBeNull())
+    // Waits for the save, the re-read and the render of its 502.
+    expect(await screen.findByText('bad gateway', undefined, { timeout: 5_000 })).toBeInTheDocument()
+    expect(api.listInstances).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('switch', { name: 'Use Remote Crew' })).toBeNull()
     expect(screen.getByRole('switch', { name: 'Auto-connect crews' })).toBeInTheDocument()
+  })
+
+  it('frees the switch once the re-read after turning it off still says on', async () => {
+    // Another dashboard turned Remote Crew back on before this one read the list again.
+    vi.mocked(api.listInstances).mockResolvedValue(list([]))
+    vi.mocked(api.patchConfig).mockResolvedValue({ ok: true } as never)
+    const u = setup()
+    renderWithProviders(<RemoteCrewPanel />)
+
+    const remoteCrew = await screen.findByRole('switch', { name: 'Use Remote Crew' })
+    await u.click(remoteCrew)
+    // Waits for the save, the re-read and the render that ends the write.
+    await waitFor(() => {
+      expect(api.listInstances).toHaveBeenCalledTimes(2)
+      expect(screen.getByRole('switch', { name: 'Use Remote Crew' })).not.toHaveAttribute('aria-busy', 'true')
+    }, { timeout: 5_000 })
+    expect(screen.getByRole('switch', { name: 'Use Remote Crew' })).not.toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('empties the cached crew list on turning off, so no crew row stays selectable', async () => {
+    vi.mocked(api.listInstances).mockResolvedValue(list([MANUAL_INSTANCE]))
+    vi.mocked(api.patchConfig).mockImplementation(async () => {
+      vi.mocked(api.listInstances).mockRejectedValue(new ApiError(403, 'instances feature is disabled', JSON.stringify({ error: 'instances feature is disabled', code: 'instances_disabled' })))
+      return { ok: true } as never
+    })
+    const u = setup()
+    const { queryClient } = renderWithProviders(<RemoteCrewPanel />)
+
+    await u.click(await screen.findByRole('switch', { name: 'Use Remote Crew' }))
+    // Waits for the save and the refused re-read that draws the off page.
+    expect(await screen.findByText('Remote Crew is off', undefined, { timeout: 5_000 })).toBeInTheDocument()
+    expect((queryClient.getQueryData(['instances']) as { instances: unknown[] } | undefined)?.instances).toEqual([])
+  })
+
+  it('keeps the page up through a turn-off and moves focus to the off page switch', async () => {
+    vi.mocked(api.listInstances).mockResolvedValue(list([MANUAL_INSTANCE]))
+    let answer: (v: unknown) => void = () => {}
+    vi.mocked(api.patchConfig).mockImplementation(async () => {
+      vi.mocked(api.listInstances).mockImplementation(() => new Promise((_r, reject) => {
+        answer = () => reject(new ApiError(403, 'instances feature is disabled', JSON.stringify({ error: 'instances feature is disabled', code: 'instances_disabled' })))
+      }))
+      return { ok: true } as never
+    })
+    const u = setup()
+    renderWithProviders(<RemoteCrewPanel />)
+
+    await u.click(await screen.findByRole('switch', { name: 'Use Remote Crew' }))
+    // The re-read is held: the page must not fall back to its first-load card meanwhile.
+    // Waits for the save and the re-read it starts.
+    await waitFor(() => expect(api.listInstances).toHaveBeenCalledTimes(2), { timeout: 5_000 })
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Use Remote Crew' })).toBeInTheDocument()
+    await act(async () => { answer(undefined) })
+    // Waits for the refused re-read and the off page it draws.
+    expect(await screen.findByText('Remote Crew is off', undefined, { timeout: 5_000 })).toBeInTheDocument()
+    const offSwitch = within(screen.getByTestId('remote-crew-settings')).getByRole('switch', { name: 'Use Remote Crew' })
+    expect(offSwitch).toHaveAttribute('aria-checked', 'false')
+    await waitFor(() => expect(offSwitch).toHaveFocus())
+  })
+
+  it('leaves focus where the person moved it while the re-read after turning off was pending', async () => {
+    vi.mocked(api.listInstances).mockResolvedValue(list([]))
+    let answer: () => void = () => {}
+    vi.mocked(api.patchConfig).mockImplementation(async () => {
+      vi.mocked(api.listInstances).mockImplementation(() => new Promise((_r, reject) => {
+        answer = () => reject(new ApiError(403, 'instances feature is disabled', JSON.stringify({ error: 'instances feature is disabled', code: 'instances_disabled' })))
+      }))
+      return { ok: true } as never
+    })
+    const u = setup()
+    renderWithProviders(<RemoteCrewPanel />)
+
+    await u.click(await screen.findByRole('switch', { name: 'Use Remote Crew' }))
+    // Waits for the save and the re-read it starts.
+    await waitFor(() => expect(api.listInstances).toHaveBeenCalledTimes(2), { timeout: 5_000 })
+    const elsewhere = document.createElement('input')
+    document.body.appendChild(elsewhere)
+    elsewhere.focus()
+    await act(async () => { answer() })
+    // Waits for the refused re-read and the off page it draws.
+    expect(await screen.findByText('Remote Crew is off', undefined, { timeout: 5_000 })).toBeInTheDocument()
+    expect(elsewhere).toHaveFocus()
+    elsewhere.remove()
+  })
+
+  it('drops the focus request when the re-read after turning off says Remote Crew is on', async () => {
+    // Another dashboard turned Remote Crew back on before this one read the list again.
+    vi.mocked(api.listInstances).mockResolvedValue(list([]))
+    vi.mocked(api.patchConfig).mockResolvedValue({ ok: true } as never)
+    const u = setup()
+    const { queryClient } = renderWithProviders(<RemoteCrewPanel />)
+
+    await u.click(await screen.findByRole('switch', { name: 'Use Remote Crew' }))
+    // Waits for the save and the re-read that still says on.
+    await waitFor(() => {
+      expect(api.listInstances).toHaveBeenCalledTimes(2)
+      expect(screen.getByRole('switch', { name: 'Use Remote Crew' })).not.toHaveAttribute('aria-busy', 'true')
+    }, { timeout: 5_000 })
+    // Focus on the page body, where the focus guard alone would let the switch take it.
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    // A later refresh, not this page's turn-off, finds Remote Crew off.
+    vi.mocked(api.listInstances).mockRejectedValue(new ApiError(403, 'instances feature is disabled', JSON.stringify({ error: 'instances feature is disabled', code: 'instances_disabled' })))
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: ['instances'] }) })
+    expect(await screen.findByText('Remote Crew is off', undefined, { timeout: 5_000 })).toBeInTheDocument()
+    expect(within(screen.getByTestId('remote-crew-settings')).getByRole('switch', { name: 'Use Remote Crew' })).not.toHaveFocus()
+  })
+
+  it('leaves an earlier crew action error behind when Remote Crew is turned off', async () => {
+    vi.mocked(api.listInstances).mockResolvedValue(list([MANUAL_INSTANCE]))
+    vi.mocked(api.connectInstance).mockRejectedValue(new ApiError(502, 'ssm tunnel refused'))
+    vi.mocked(api.patchConfig).mockImplementation(async () => {
+      vi.mocked(api.listInstances).mockRejectedValue(new ApiError(403, 'instances feature is disabled', JSON.stringify({ error: 'instances feature is disabled', code: 'instances_disabled' })))
+      return { ok: true } as never
+    })
+    const u = setup()
+    renderWithProviders(<RemoteCrewPanel />, { store: createConnectedTestStore() })
+
+    await u.click(await screen.findByRole('button', { name: 'Connect' }))
+    expect(await screen.findByText(/Connect to m1 failed: ssm tunnel refused/, undefined, { timeout: 5_000 })).toBeInTheDocument()
+    await u.click(screen.getByRole('switch', { name: 'Use Remote Crew' }))
+    expect(await screen.findByText('Remote Crew is off', undefined, { timeout: 5_000 })).toBeInTheDocument()
+    expect(screen.queryByText(/Connect to m1 failed/)).not.toBeInTheDocument()
+  })
+
+  it('says in the switch tip what Off does, on and off', async () => {
+    const tip = /^Off hides your SSH and SSM crews; their sessions keep running, and you can turn it back on here\.$/
+    vi.mocked(api.listInstances).mockResolvedValue(list([]))
+    const first = renderWithProviders(<RemoteCrewPanel />)
+    expect(await screen.findByTitle(tip)).toBeInTheDocument()
+    first.unmount()
+
+    vi.mocked(api.listInstances).mockRejectedValue(new ApiError(403, 'instances feature is disabled', JSON.stringify({ error: 'instances feature is disabled', code: 'instances_disabled' })))
+    renderWithProviders(<RemoteCrewPanel />)
+    expect(await within(await screen.findByTestId('remote-crew-settings')).findByTitle(tip)).toBeInTheDocument()
+  })
+
+  it('gives the switch no line that claims what Off hides', async () => {
+    vi.mocked(api.listInstances).mockResolvedValue(list([]))
+    renderWithProviders(<RemoteCrewPanel />)
+
+    expect(await screen.findByRole('switch', { name: 'Use Remote Crew' })).toBeInTheDocument()
+    expect(screen.queryByText(/Off hides/)).not.toBeInTheDocument()
+  })
+
+  it('offers the agent hand-off when the owner check behind the switch fails', async () => {
+    vi.mocked(api.viewerOwnerOk).mockRejectedValue(new ApiError(500, 'owner check failed'))
+    vi.mocked(api.listInstances).mockResolvedValue(list([]))
+    renderWithProviders(<RemoteCrewPanel />, { store: createConnectedTestStore() })
+
+    // The notice waits for the instances read, then the failed owner check.
+    const settings = await screen.findByTestId('remote-crew-settings')
+    expect(await within(settings).findByText('owner check failed', undefined, { timeout: 5_000 })).toBeInTheDocument()
+    expect(within(settings).getByRole('button', { name: /Ask the agent/ })).toBeInTheDocument()
   })
 
   it('holds the off switch for a Shared Crew teammate', async () => {
@@ -1016,7 +1176,8 @@ describe('RemoteCrewPanel — disabled feature gate', () => {
     vi.mocked(api.listInstances).mockResolvedValue(list([]))
     renderWithProviders(<RemoteCrewPanel />)
 
-    expect(await screen.findByTestId('owner-only-notice')).toBeInTheDocument()
+    // The notice waits for the instances read, then the owner check and the owner-only actions.
+    expect(await screen.findByTestId('owner-only-notice', undefined, { timeout: 5_000 })).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'Use Remote Crew' })).toBeDisabled()
   })
 
@@ -1026,7 +1187,7 @@ describe('RemoteCrewPanel — disabled feature gate', () => {
     const u = setup()
     renderWithProviders(<RemoteCrewPanel />)
 
-    await u.click(await screen.findByRole('button', { name: /Enable remote crew management/ }))
+    await u.click(await screen.findByRole('switch', { name: /Use Remote Crew/ }))
     expect(await screen.findByText(/config is locked/, undefined, { timeout: 5_000 })).toBeInTheDocument()
   })
 
@@ -1036,7 +1197,7 @@ describe('RemoteCrewPanel — disabled feature gate', () => {
     vi.mocked(api.listInstances).mockRejectedValue(new ApiError(403, 'account disabled by policy'))
     const first = renderWithProviders(<RemoteCrewPanel />)
     expect(await screen.findByText('account disabled by policy', undefined, { timeout: 5_000 })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Enable remote crew management/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: /Use Remote Crew/ })).not.toBeInTheDocument()
     first.unmount()
   })
 
@@ -1048,7 +1209,7 @@ describe('RemoteCrewPanel — disabled feature gate', () => {
     renderWithProviders(<RemoteCrewPanel />)
 
     expect(await screen.findByText('owner only', undefined, { timeout: 5_000 })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Enable remote crew management/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: /Use Remote Crew/ })).not.toBeInTheDocument()
     await u.click(screen.getAllByRole('button', { name: 'Refresh' })[0])
     await waitFor(() => expect(vi.mocked(api.listInstances).mock.calls.length).toBeGreaterThan(1))
   })

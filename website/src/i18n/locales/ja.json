@@ -19424,6 +19424,8 @@
         "approve_your_code_sso_for": "{{name}} のコードを会社の SSO アカウントで承認してください",
         "auto_connect": "クルーを自動接続",
         "auto_connect_desc": "オンにすると、ウェブアプリを開いたときにすべてのクルーへ自動的に接続し、タブに戻ったときに再接続します。オフにすると、クルーに切り替えたときだけ接続します。",
+        "use_remote_crew": "リモートクルーを使用",
+        "use_remote_crew_hint": "オフにすると、SSH と SSM の Crew は非表示になりますが、Crew のセッションは動き続け、ここでもう一度オンにできます。",
         "awaiting_sign_in": "あなたの承認を待っています",
         "awaiting_sign_in_progress": "サインイン待ち · {{current}}/{{total}}",
         "aws_cli_refused": "AWS の認証情報は確認されていません。{{diagnosis}}",

@@ -20364,6 +20364,8 @@
         "approve_your_code_sso_for": "Approuvez le code de {{name}} avec le compte SSO de votre entreprise",
         "auto_connect": "Connecter les crews automatiquement",
         "auto_connect_desc": "Lorsque cette option est activée, l'ouverture de l'application web connecte automatiquement chaque crew et les reconnecte lorsque vous revenez sur l'onglet. Désactivez-la pour ne connecter un crew que lorsque vous basculez dessus.",
+        "use_remote_crew": "Utiliser Crew distante",
+        "use_remote_crew_hint": "Désactivé masque tes crews SSH et SSM ; leurs sessions continuent, et tu peux le réactiver ici.",
         "awaiting_sign_in": "En attente de votre validation",
         "awaiting_sign_in_progress": "En attente de ta connexion · {{current}} sur {{total}}",
         "aws_cli_refused": "Tes identifiants AWS n’ont pas été vérifiés. {{diagnosis}}",

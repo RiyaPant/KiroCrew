@@ -40,7 +40,6 @@ import {
   Stethoscope,
   AlertTriangle,
   Plus,
-  Power,
   X,
 } from 'lucide-react'
 import {
@@ -61,7 +60,6 @@ import {
 } from '../../utils/remoteCrew'
 import { Card, Btn } from '../../components/ui'
 import ErrorNotice, { HiddenWhileWaiting } from '../../components/ErrorNotice'
-import InfoTip from '../../components/InfoTip'
 import StatusNotice from '../../components/StatusNotice'
 import { useViewerIsNotOwner } from '../../hooks/sharedCrew/useSharedCrew'
 import ErrorBoundary from '../../components/ErrorBoundary'
@@ -113,7 +111,7 @@ import {
 } from './RemoteCrewPanelLaunch'
 import { CREW_SWITCH_HINT_ID, CrewRow } from './RemoteCrewPanelCrewRow'
 import { LaunchFormCard, PrereqCard, type CopyAnswers, type CopyTarget, type StartUrlProblem } from './RemoteCrewPanelSetupCards'
-import { AddCrewModal, CrewSection, RemoteCrewSettingsSection, type AddCrewMode } from './RemoteCrewPanelSections'
+import { AddCrewModal, CrewSection, RemoteCrewSettingsSection, UseRemoteCrewToggle, type AddCrewMode } from './RemoteCrewPanelSections'
 export { TurnUrlField } from './RemoteCrewPanelCrewRow'
 
 /** The shape of an AWS Region name, e.g. us-east-1 or us-gov-west-1. The gateway validates it again. */
@@ -397,6 +395,9 @@ export function RemoteCrewPanel({ openAdd = false, onAddClosed, onAddOpenChange 
   // way produce byte-identical prose.
   const [diagReport, setDiagReport] = useState<ErrorReport | null>(null)
   const [restartPending, setRestartPending] = useState(false)
+  // Set by the Settings switch's turn-off, so the off page's copy of the switch takes focus.
+  const focusOffSwitch = useRef(false)
+  const offSettings = useRef<HTMLDivElement>(null)
 
   const errMsg = useCallback(
     (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : e instanceof Error ? e.message : fallback),
@@ -1280,6 +1281,14 @@ export function RemoteCrewPanel({ openAdd = false, onAddClosed, onAddOpenChange 
     }
   }, [instances, cloudTagByInstanceId, deletingTags, reloadLaunches])
 
+  useEffect(() => {
+    if (!disabled || !focusOffSwitch.current) return
+    focusOffSwitch.current = false
+    // Only focus the switch took with it: a control the person moved to keeps theirs.
+    if (document.activeElement && document.activeElement !== document.body) return
+    offSettings.current?.querySelector<HTMLElement>('[role="switch"]')?.focus()
+  }, [disabled])
+
   // ── Initial load: don't render the full UI until we know whether the
   //    feature is enabled. Without this the panel flashes the tabbed form
   //    and then jitters to the "off" card once the 403 arrives. ──
@@ -1308,7 +1317,7 @@ export function RemoteCrewPanel({ openAdd = false, onAddClosed, onAddOpenChange 
     return (
       <div className="space-y-4">
         <Card>
-          <div className="flex items-center gap-2 text-text font-medium mb-1" data-setting-label={i18nT('pages.settings.instancesPanel.enable_remote_crew_management')}>
+          <div className="flex items-center gap-2 text-text font-medium mb-1" data-setting-label={i18nT('pages.settings.remoteCrewPanel.use_remote_crew')}>
             <Server className="lucide-inline" /> {i18nT('pages.settings.instancesPanel.multi_instance_management_is_off')}
           </div>
           {restartPending && (
@@ -1317,15 +1326,16 @@ export function RemoteCrewPanel({ openAdd = false, onAddClosed, onAddOpenChange 
               <span><Trans i18nKey="pages.settings.instancesPanel.disabled_restart_to_tear_down_tunnels" components={{ cmd: <code className="text-text">{i18nT('pages.settings.instancesPanel.kirocrew_restart')}</code> }} /></span>
             </div>
           )}
-          <div className="mt-3 flex items-center gap-1.5">
-            <Btn primary onClick={() => enableMutation.mutate()} disabled={enableMutation.isPending}>
-              <Power className="lucide-inline" /> {enableMutation.isPending ? i18nT('pages.settings.instancesPanel.enabling') : i18nT('pages.settings.instancesPanel.enable_remote_crew_management')}
-            </Btn>
-            <InfoTip text={i18nT('pages.settings.instancesPanel.enable_it_to_let_this_gateway_open_ssh_tunnels_t')} />
-          </div>
-          <ErrorNotice message={actionErr} askAgent className="mt-2" />
         </Card>
         <SharedCrewsCards />
+        <CrewSection label={i18nT('pages.settings.remoteCrewPanel.settings_section')} testId="remote-crew-settings">
+          <Card className="divide-y divide-border">
+            <div ref={offSettings}>
+              <UseRemoteCrewToggle checked={false} busy={enableMutation.isPending} onChange={next => { if (next) enableMutation.mutate() }} />
+              <ErrorNotice message={actionErr} askAgent className="mb-2" />
+            </div>
+          </Card>
+        </CrewSection>
       </div>
     )
   }
@@ -1758,7 +1768,23 @@ export function RemoteCrewPanel({ openAdd = false, onAddClosed, onAddOpenChange 
 
       <SharedCrewsCards pageListsPersonalCrews />
 
-      <RemoteCrewSettingsSection instances={instances} defaultDestination={instancesQuery.data?.default_destination ?? ''} />
+      <RemoteCrewSettingsSection
+        instances={instances}
+        defaultDestination={instancesQuery.data?.default_destination ?? ''}
+        listRead={instancesQuery.isSuccess}
+        // Empty the rows first: a refused re-read keeps the last list, whose rows would stay
+        // selectable. The query stays settled, so the page never falls back to its loading card.
+        onTurnedOff={() => {
+          setActionErr(null)
+          setRestartPending(true)
+          focusOffSwitch.current = true
+          queryClient.setQueryData<typeof instancesQuery.data>(['instances'], d => d && { ...d, instances: [] })
+          // The focus request belongs to this turn-off only: dropped unless its re-read says off.
+          return queryClient.invalidateQueries({ queryKey: ['instances'] }).finally(() => {
+            if (!isInstancesDisabledError(queryClient.getQueryState(['instances'])?.error)) focusOffSwitch.current = false
+          })
+        }}
+      />
 
       {addMode !== null && (
         <AddCrewModal

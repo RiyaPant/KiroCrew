@@ -19894,6 +19894,8 @@
         "approve_your_code_sso_for": "Code für {{name}} mit dem SSO-Konto deines Unternehmens bestätigen",
         "auto_connect": "Crews automatisch verbinden",
         "auto_connect_desc": "Wenn aktiviert, verbindet das Öffnen der Web-App jede Crew automatisch und stellt die Verbindung wieder her, sobald du zum Tab zurückkehrst. Deaktivieren, um eine Crew nur beim Wechsel zu ihr zu verbinden.",
+        "use_remote_crew": "Remote-Crew verwenden",
+        "use_remote_crew_hint": "Aus blendet deine SSH- und SSM-Crews aus; ihre Sitzungen laufen weiter, und du kannst es hier wieder einschalten.",
         "awaiting_sign_in": "Wartet auf deine Bestätigung",
         "awaiting_sign_in_progress": "Wartet auf deine Anmeldung · {{current}} von {{total}}",
         "aws_cli_refused": "Deine AWS-Anmeldedaten wurden nicht geprüft. {{diagnosis}}",
