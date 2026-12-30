@@ -166,7 +166,16 @@ When a backend does not run an agent's own guards and the chat the work came fro
    you asks on every call, under Trust and YOLO too. A cloud command that cannot be
    undone asks once per service under Trust and never under YOLO. Every other call a
    helper makes under Trust or YOLO, browser scripts included, shows no card (see
-   [What Trust and YOLO ask](security-model.md#what-trust-and-yolo-ask))
+   [What Trust and YOLO ask](security-model.md#what-trust-and-yolo-ask)).
+   Under Approve for me, Kiro Agent judges the calls of a helper you asked for as it
+   judges the chat's own: a safe call runs without a card, one it is not sure of
+   shows a card, and an unsafe one is refused without a card. The helper starts
+   without a card too, on every harness; on one other than Kiro Agent nothing judges
+   its calls, so each call that asks shows a card. Take the chat off Approve for me
+   and no later call runs on Kiro Agent's word; Kiro Agent goes on refusing unsafe
+   ones until the helper's current turn ends. A helper that a schedule, a wake-up,
+   another helper's result, an app or a messaging channel started does not follow
+   Approve for me
 3. Results are automatically injected back as `[Subagent completion event]`
 4. Kiro Crew synthesizes the results into a final response
 

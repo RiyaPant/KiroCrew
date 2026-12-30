@@ -2378,7 +2378,9 @@ under the `interactive` and `reads` approval modes climbs too
    parent, see `turn_session.approval_policy_of` (step 1 of the `parent_policy`
    chain below). A scheduled job on Trust counts too, one its Bot lends it included,
    which no stored policy carries (`turn_session.job_mode_starts`; for a workflow
-   start, its launch's `answering_mode.Answer.with_no_chat`)
+   start, its launch's `answering_mode.Answer.with_no_chat`). So does a run that follows
+   its chat's approve-for-me, on every backend (audit reason `approve_for_me`); a
+   workflow start never does
 4. **`hooks.auto_approve_subagent_spawn`**: skips approval, runs immediately
 
 A run a non-owner's channel turn started, continued or steered, or one under such
@@ -2689,7 +2691,10 @@ ladder decides it in strict priority order and answers it on the wire:
    trust a stored `"auto"` was read from reaches a run already going: see
    *Revoked parent trust* below. With no `"auto"`, a run no chat is behind takes the
    live mode of the scheduled job it follows, the Trust its Bot lends it included, or
-   the gateway's YOLO, read on each request (`turn_session.ParentMode`).
+   the gateway's YOLO, read on each request (`turn_session.ParentMode`). A call that
+   none of these approves runs on Kiro Agent's verdict while the chat's Approve for me
+   reaches the run (`tool_permission.ApproveForMe`, [security](security.md), "KAS
+   approve-for-me").
 4. **Interactive callback** — the per-subagent `on_tool_approval_factory` when
    one is set, else `on_tool_approval` (races dashboard + Slack, 2h timeout).
    The gateway's `on_tool_approval` returns a `HostSpawnDecision` for an answer
@@ -2768,7 +2773,17 @@ every queued message's asker does (`continuation.QueuedFollowUp`), the owner's o
 dashboard keeping what the run has; a retry when the failed run did and the owner, or a
 turn that follows, asks for it. A run that waits in the queue keeps it
 (`SubagentManager.carry_spawn_follows`). No record says which turn asked, so a run a
-restart resumes follows none. The mode is then that chat's YOLO or Trust, or, under a
+restart resumes follows none.
+
+Approve for me is a second, stricter flag kept beside that one
+(`SubagentInfo._approve_for_me`): the same routes set it only where the mode answers the
+turn that asks (`approve_for_me.asking_turn_holds`), so a wake-up, a cron delivery or a
+sub-agent's completion, which follow Trust, start runs that ask. A run that follows passes
+it on to a run it starts. An interrupting steer from a turn the mode does not answer ends
+it for the run, a refused one too; the owner's own steer in the dashboard keeps it. What
+it answers is in [security](security.md), "KAS approve-for-me".
+
+The mode is then that chat's YOLO or Trust, or, under a
 cron or a channel conversation, a live gateway YOLO, else Trust while the run holds the
 `"auto"` its parent stored (`_parent_auto_lineage` keeps it where the spawn's own
 `approval_mode` or `auto_approve_subagent_tools` would grant the run without it). It
@@ -2819,7 +2834,8 @@ widening a live parent that chose no policy.
 and before its first turn, but its slot still holds its approval mode. Step 4 reads it
 through `slot_approval_seed.open_chat_policy`, which answers what the chat's next turn
 would store. Under Normal, Trust reads or Approve for me that is nothing, so the run is
-denied the global mode and its calls ask, as they do under the live session. A
+denied the global mode and its calls ask, as they do under the live session (under
+Approve for me, those the engine's verdict does not answer). A
 continuation in an open chat on Trust is denied it too where the open chat that started
 the conversation asks, and its prompts are asked under that chat, as there. A Bot's
 session that has had no turn since the restart takes its Profile's mode first. This only

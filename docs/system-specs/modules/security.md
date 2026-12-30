@@ -6454,10 +6454,10 @@ enforcement and display correctly scoped:
 
 **KAS approve-for-me** (`acp/kas_approve_for_me.py`, `dashboard/approve_for_me.py`) —
 a KAS session a person opts in from the approval-mode picker lets the engine judge
-each tool call, shell and file calls included. That session's own process (started
-with approve-for-me on) declares `checksAutoApprovals` at `initialize`; no other
-process does. So a call the engine would approve does not run: it arrives as
-`session/request_permission` carrying `_meta.kiro.autoApproval` (`decision: allow`,
+each tool call, shell and file calls included. That session's own process, or that of
+a sub-agent that follows it (started with approve-for-me on), declares
+`checksAutoApprovals` at `initialize`; no other process does. So a call the engine would
+approve does not run: it arrives as `session/request_permission` carrying `_meta.kiro.autoApproval` (`decision: allow`,
 `by: classifier | preset`; `AcpEvent.kas_auto_approval`). That request takes this table
 like any other; only where Trust or YOLO would approve (the last rung of
 `chat_turn.tool_approval._decide_permission_request`, after the deny floor, the
@@ -6471,6 +6471,28 @@ from the dashboard and an owner-sent turn with no channel text
 (`resolve_active_scope`, also for the slot agent's task bind), no Trust, Reads or
 YOLO, no card turn). Anything else is the usual card. Each such approval gets an SEL
 row (`reason=approve_for_me`, `by=<classifier|preset>`, `crew_gate=ran`).
+
+A sub-agent run follows its chat's approve-for-me
+([2026-12-30](../../decisions/2026-12-30-sub-agents-follow-their-chats-approve-for-me.md)).
+The owner check answers a `subagent:` key too (`approve_for_me._run_allows`), so the
+engine option, the process switch and the approval all follow the one answer. It holds
+while each of these is true: a turn the mode answers, or a run that follows it, asked for
+the run (`SubagentInfo._approve_for_me`; [subagent](subagent.md), "The mode the run
+follows"); the chat's Trust would reach the run (`answering_mode.run_takes_mode` and
+`owners_chat`); the chat holds the mode now, whatever turn runs there; and no governance
+profile binds the run. The run's own ladder approves on the engine's verdict
+(`tool_permission.ApproveForMe`) after the deny floor, the gate, the held limits and the
+spec hooks, with the same `hooks.confirm_tools` check and the same SEL fields. A request
+whose content cannot be read never takes it. A call the engine judges unsafe is refused
+inside Kiro Agent with no card, as the chat's own is; a run whose chat leaves the mode
+keeps that until its current turn ends, since the option is written before each prompt.
+The start of such a run shows no card, on every backend (`start_rungs.admitting_rung`,
+reason `approve_for_me`), and a start a Bot's limit or a backend guard holds still asks. On
+a backend outside `ACP_BACKENDS_APPROVE_FOR_ME` no verdict comes, so each call that reaches
+the run's ladder asks as before. A workflow's step does not follow the mode, nor does a run
+a restart resumes. One that goes on with a conversation another session started shows no
+card for its start, and its calls ask (`turn_session.resolve_parent_policy`).
+
 The `approval_modes` policy decides `approve_for_me` by edition
 (`approval_mode_policy._ceiling_permits_approve_for_me`): an `oss` build permits it
 unless the installed rule refuses it (an `allow` list that omits it, a deny list that
@@ -10128,7 +10150,7 @@ The case model is data (`approvalFlow/model.ts`). It restates the decision chain
 | S8 | A gate deny row (deny floor, sensitive paths, governance, spec limits) refuses | `hooks.py` `on_tool_call` |
 | S9 | The read-only row approves a provable read in every mode, unless a person must decide | `hook_runtime/gate_tiers.py` |
 | S10 | A PreToolUse hook that blocks refuses, also on an auto-approval | `dashboard/chat_turn/pre_tool_gate.py` |
-| S11 | Chat mode: Trust and YOLO approve; Approve for me approves only a tagged request; Reads and Normal leave the card | `dashboard/chat_turn/tool_approval.py` `_decide_permission_request` |
+| S11 | Chat mode: Trust and YOLO approve; Approve for me approves only a tagged request; Reads and Normal leave the card | `dashboard/chat_turn/tool_approval.py` `_decide_permission_request`; a sub-agent's call: `subagent_manager/run.py` `_permission_policy` |
 | S12 | Approve for me picked on LTS without a policy listing it behaves as Normal | `approval_mode_policy.py` |
 
 | Case | Outcome | Decided by |

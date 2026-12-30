@@ -12,7 +12,8 @@ approved without a card (``dashboard.chat_turn.tool_approval``). Crew owns:
 * **The engine switch.** ``KIRO_TRUST_CLASSIFIER_MODE`` decides whether the engine
   offers the feature at all, read once at start. Every child Crew spawns gets
   ``off`` (:func:`force_off`), whatever the gateway inherited. Only a session a
-  person opted in starts with ``enforce``: its own ``extra_env`` carries it
+  person opted in, or a sub-agent that follows it, starts with ``enforce``: its own
+  ``extra_env`` carries it
   (:func:`session_env`), which keys it onto a process of its own, and the runtime
   spawn keeps it only from there (:func:`apply_runtime_env`).
 * **The engine gate.** Only an engine known to send its verdict to the client

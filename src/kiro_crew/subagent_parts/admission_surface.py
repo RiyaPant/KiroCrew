@@ -965,18 +965,24 @@ def carry_spawn_follows(
     """
     if state is not None:
         self.spawn_dashboard_state = state
-    from kiro_crew.dashboard.deny_override import SPAWN_SENDERS
+    from kiro_crew.dashboard.deny_override import SPAWN_APPROVE_FOR_ME, SPAWN_SENDERS
     from kiro_crew.shared_crew.turn_sender import merge
 
     senders = SPAWN_SENDERS.get()
+    approve_for_me = SPAWN_APPROVE_FOR_ME.get()
     live = self._agents.get(agent_id)
     if live is not None:
         if follows:
             live._deny_follows_chat_mode = True
+            live._approve_for_me = approve_for_me
         # Merged: admission may already have named the conversation's earlier runs.
         live._spawn_senders = merge(getattr(live, "_spawn_senders", ()), senders)
         return
-    for kept, value in (("_queued_spawn_follows", follows), ("_queued_spawn_senders", senders)):
+    for kept, value in (
+        ("_queued_spawn_follows", follows),
+        ("_queued_spawn_approve_for_me", approve_for_me),
+        ("_queued_spawn_senders", senders),
+    ):
         carried = self.__dict__.setdefault(kept, {})
         carried.pop(agent_id, None)
         carried[agent_id] = value
@@ -1006,6 +1012,17 @@ def _take_spawn_follows(self: SubagentManager, agent_id: str, queued: bool) -> b
 
         return SPAWN_FOLLOWS_CHAT_MODE.get()
     carried = self.__dict__.get("_queued_spawn_follows") or {}
+    return carried.pop(agent_id, False)
+
+
+def _take_spawn_approve_for_me(self: SubagentManager, agent_id: str, queued: bool) -> bool:
+    """``SubagentInfo._approve_for_me`` for a member starting now, as
+    :func:`_take_spawn_follows` reads its flag (``deny_override.SPAWN_APPROVE_FOR_ME``)."""
+    if not queued:
+        from kiro_crew.dashboard.deny_override import SPAWN_APPROVE_FOR_ME
+
+        return SPAWN_APPROVE_FOR_ME.get()
+    carried = self.__dict__.get("_queued_spawn_approve_for_me") or {}
     return carried.pop(agent_id, False)
 
 
@@ -1053,7 +1070,12 @@ def _take_spawn_senders(
 def _forget_pending_start(self: SubagentManager, agent_id: str) -> None:
     """Drop what this process kept for a start that began or never will."""
     self._forget_pressure_clock(agent_id)
-    for kept in ("_queued_spawn_attempts", "_queued_spawn_follows", "_queued_spawn_senders"):
+    for kept in (
+        "_queued_spawn_attempts",
+        "_queued_spawn_follows",
+        "_queued_spawn_approve_for_me",
+        "_queued_spawn_senders",
+    ):
         carried = self.__dict__.get(kept)
         if carried:
             carried.pop(agent_id, None)

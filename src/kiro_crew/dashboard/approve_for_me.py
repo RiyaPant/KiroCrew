@@ -25,6 +25,9 @@ while all of these hold:
   which Crew answers the calls itself;
 * no Dashboard card's turn runs on it: a card turn keeps its human-approval
   floor, so its calls take Crew's permission path.
+
+A sub-agent has no slot. It follows its chat's approve-for-me while the chat holds it, when
+a turn (or a sub-agent) the mode answers asked for the run (:func:`_run_allows`).
 """
 
 from __future__ import annotations
@@ -35,9 +38,9 @@ from typing import TYPE_CHECKING, Any
 
 from kiro_crew.agent_sdk import kas_approve_for_me
 from kiro_crew.approval_mode_policy import APPROVE_FOR_ME_MODE, session_mode_permitted
-from kiro_crew.dashboard import card_send
+from kiro_crew.dashboard import answering_mode, card_send
 from kiro_crew.dashboard.chat_utils_slots import effective_session_key
-from kiro_crew.dashboard.deny_override import slot_is_owners, turn_is_owners
+from kiro_crew.dashboard.deny_override import live_run_on, slot_is_owners, turn_is_owners
 
 if TYPE_CHECKING:
     from kiro_crew.dashboard.state import DashboardState
@@ -88,41 +91,87 @@ def _slot_asks_nobody(slot: Any) -> bool:
     return running_asks_nobody(slot)
 
 
-def owner_allows(state: DashboardState, session_key: str) -> bool:
-    """Whether *session_key*'s approve-for-me may stay on. Memory reads only."""
-    if not approve_for_me_permitted():
-        return False
+def _folded(state: DashboardState, session_key: str) -> str:
     sessions = state.sessions
-    fold = sessions._fold_key if sessions is not None else (lambda key: key)
-    target = fold(session_key)
+    return session_key if sessions is None else sessions._fold_key(session_key)
+
+
+def _held_on(state: DashboardState, session_key: str) -> list[Any]:
+    """The slots of the chat *session_key*, where a person turned approve-for-me on and
+    nothing about the chat itself holds it off; empty otherwise. Says nothing of the turn
+    that runs there."""
     keys = approve_for_me_keys(state)
+    if not keys or not approve_for_me_permitted():
+        return []
+    target = _folded(state, session_key)
     if session_key not in keys and target not in keys:
-        return False
-    if card_send.card_turn_running(session_key) or card_send.card_turn_running(target):
-        return False
+        return []
     if profile_binds(session_key):
-        return False
+        return []
     yolo = state.is_yolo_active()
-    matched = False
-    for slot in list(state._slots.values()):
-        if fold(effective_session_key(slot)) != target:
-            continue
-        matched = True
+    slots = [
+        slot
+        for slot in list(state._slots.values())
+        if _folded(state, effective_session_key(slot)) == target
+    ]
+    for slot in slots:
         if not offered_on(slot):
-            return False
+            return []
         agent = getattr(slot, "agent", "")
         if isinstance(agent, str) and agent and profile_binds(session_key, agent):
-            return False
+            return []
+        if slot._trust or slot._trust_reads or slot._trust_scope:
+            return []
+        if yolo and state.yolo_reaches(slot):
+            return []
+    return slots
+
+
+def owner_allows(state: DashboardState, session_key: str) -> bool:
+    """Whether *session_key*'s approve-for-me may stay on. Memory reads only."""
+    if session_key.startswith("subagent:"):
+        return _run_allows(state, session_key)
+    slots = _held_on(state, session_key)
+    if not slots:
+        return False
+    if any(map(card_send.card_turn_running, (session_key, _folded(state, session_key)))):
+        return False
+    for slot in slots:
         if getattr(slot, "running", False) and not turn_is_owners(slot):
             return False
         if _slot_asks_nobody(slot):
             # Only while the turn runs: an idle picker shows the owner's own choice.
             return False
-        if slot._trust or slot._trust_reads or slot._trust_scope:
-            return False
-        if yolo and state.yolo_reaches(slot):
-            return False
-    return matched
+    return True
+
+
+def _run_allows(state: DashboardState, run_key: str) -> bool:
+    """Whether the sub-agent run live on *run_key* follows its chat's approve-for-me now.
+
+    Only a run that a turn the mode answers asked for (``SubagentInfo._approve_for_me``),
+    under a chat whose Trust would reach it too (``answering_mode``), while the mode is on
+    there. The turn that runs in the chat now says nothing of it.
+    """
+    info = live_run_on(state, run_key)
+    if getattr(info, "_approve_for_me", False) is not True:
+        return False
+    root = info.root_session_key or info.parent_session_key
+    if answering_mode.owners_chat(root, state)[1] is None:
+        return False
+    if not answering_mode.run_takes_mode(info, root):
+        return False
+    return bool(_held_on(state, root)) and not profile_binds(run_key, info.agent)
+
+
+def asking_turn_holds(request: Any, state: DashboardState) -> bool:
+    """Whether approve-for-me answers the calls of the turn, or the sub-agent, that sent
+    *request*, so a run it asks for follows the mode too.
+
+    Only for an internal caller, by the session it presents. A route reads it when the
+    request arrives, as ``deny_override.asking_turn_follows``."""
+    return request.get("internal_auth") is True and owner_allows(
+        state, request.headers.get("X-Session-Key", "")
+    )
 
 
 def reads_on(state: DashboardState, session_key: str) -> bool:

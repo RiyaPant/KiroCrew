@@ -314,6 +314,9 @@ async def resolve_parent_policy(self: RunEventCoordinator, info: SubagentInfo) -
     if info.conversation_key:
         founder = await asyncio.to_thread(_founding_session, info.conversation_key)
         if founder != ask_key:
+            # The asker's approve-for-me never reaches another session's conversation,
+            # whatever the mode of that session.
+            info._approve_for_me = False
             founder_revocation = sessions.approval_revocation(founder)
             founder_lineage = (
                 _approval_lineage(self, founder, founder_revocation)

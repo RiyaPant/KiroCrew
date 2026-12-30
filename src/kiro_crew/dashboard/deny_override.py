@@ -951,6 +951,11 @@ SPAWN_FOLLOWS_CHAT_MODE: contextvars.ContextVar[bool] = contextvars.ContextVar(
 SPAWN_SENDERS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
     "spawn_senders", default=()
 )
+#: Whether the chat's approve-for-me answers the turn starting that run, set and kept the
+#: same way (``SubagentInfo._approve_for_me``).
+SPAWN_APPROVE_FOR_ME: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "spawn_approve_for_me", default=False
+)
 #: The dashboard state that spawn ran under, set and copied the same way, so the
 #: run's deny pass reads the chat it started from on a gateway with no Slack
 #: transport (``slack.handler.get_dashboard_state`` is installed only with one).
@@ -977,15 +982,17 @@ def _reset_after(*tokens: contextvars.Token[Any]) -> Iterator[None]:
 
 
 def spawn_mode(
-    state: Any, follows: bool, senders: object = ()
+    state: Any, follows: bool, senders: object = (), *, approve_for_me: bool = False
 ) -> contextlib.AbstractContextManager[None]:
-    """Within it, a run that is started follows its chat's mode when *follows*, while the
-    teammates in *senders* are admitted, and reads that chat from *state*. The senders
-    ride either way: a later continuation of the run runs their words too."""
+    """Within it, a run that is started follows its chat's mode when *follows*, and its
+    approve-for-me too when *approve_for_me*, while the teammates in *senders* are admitted,
+    and reads that chat from *state*. The senders ride either way: a later continuation of
+    the run runs their words too."""
     from kiro_crew.shared_crew.turn_sender import merge
 
     return _reset_after(
         SPAWN_FOLLOWS_CHAT_MODE.set(follows),
+        SPAWN_APPROVE_FOR_ME.set(follows and approve_for_me),
         SPAWN_SENDERS.set(merge(senders)),
         SPAWN_DASHBOARD_STATE.set(state),
     )
