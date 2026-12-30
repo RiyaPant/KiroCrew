@@ -980,6 +980,7 @@ class TestTheCeilingRoundTripIsLossless:
             focused=True,
             on=True,
             described=True,
+            held_to_value=True,
             walk_position=7,
             walk_place=(0, 7),
             containers=(3, 1),

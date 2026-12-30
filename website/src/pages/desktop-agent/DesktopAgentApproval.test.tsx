@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { ApprovalCard, ApprovalNotices, type Approval } from './DesktopAgentApproval'
+import { ApprovalCard, ApprovalNotices, approvalSaid, type Approval } from './DesktopAgentApproval'
 import { useFocusCarry } from './useFocusCarry'
 import { edgeMask } from '../../components/chat-input/CuedScrollBox'
 import { installInitialResizeObserver } from '../../test/initialResizeObserver'
@@ -636,6 +636,16 @@ describe('DesktopAgentApproval: what the chat warns about', () => {
     const { card } = mount(approvalOf({ approvalLabel: 'Look at your list', approvalPurpose: 'Look at your list', approvalLabelRaw: 'Click “Delete” in Notes' }))
     expect(card()).toHaveTextContent('Look at your list')
     expect(card()).toHaveTextContent('Click “Delete” in Notes')
+  })
+
+  it('names a Computer Use call in plain words under the agent\'s own, and once where both say the same', () => {
+    const { card } = mount(approvalOf({ approvalLabel: 'Open TextEdit', approvalLabelRaw: '@kirocrew-computer/computer_launch_app', approvalStep: 'Open TextEdit', approvalTitle: 'Put in the date', approvalPurposeLine: 'Open TextEdit' }))
+    expect(card()).toHaveTextContent('Put in the date')
+    expect(card()).toHaveTextContent('Open TextEdit')
+    expect(card()).not.toHaveTextContent('computer_launch_app')
+    expect(approvalSaid(approvalOf({ approvalLabel: 'x', approvalStep: 'Open TextEdit', approvalTitle: 'Put in the date', approvalPurposeLine: 'Open TextEdit' }))).toBe('Put in the date Open TextEdit')
+    expect(approvalSaid(approvalOf({ approvalLabel: 'x', approvalStep: 'Open TextEdit', approvalTitle: 'Open TextEdit', approvalPurposeLine: '' }))).toBe('Open TextEdit')
+    expect(approvalSaid(approvalOf({ approvalLabel: 'x', approvalStep: 'Open TextEdit', approvalTitle: 'Open TextEdit', approvalPurposeLine: 'Put\u202e in' }))).toBe('Open TextEdit Put[U+202E] in')
   })
 
   it('a sub-agent\'s spawn is titled by its task and says why it asks', () => {

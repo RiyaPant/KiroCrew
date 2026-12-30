@@ -51,10 +51,6 @@ _MAX_HOST = 253
 #: The verified identity of the one tool a host grant covers.
 BROWSER_SERVER = "kirocrew-core"
 BROWSER_TOOL = "browser"
-#: The ``tool_id`` a Tool Search deferred call names this tool by (plain and resource-v2).
-_DEFERRED_IDS = frozenset(
-    {f"{BROWSER_SERVER}::{BROWSER_TOOL}", f"tool::{BROWSER_SERVER}::{BROWSER_TOOL}"}
-)
 #: Refusal code when the tab left the trusted host between approval and op.
 SCOPE_CHANGED_CODE = "trust_scope_changed"
 
@@ -104,6 +100,22 @@ def page_host(url: object) -> str:
     return f"{host}:{port}" if port is not None else host
 
 
+def call_arguments(raw_params: object, server: str, tool: str) -> "dict[str, Any] | None":
+    """The arguments *server*'s *tool* gets from *raw_params*, out of an envelope that names
+    it (a deferred call's, Codex's), or ``None`` for one that names another call."""
+    from kiro_crew.session_directive import deferred_call_arguments, deferred_tool_ids
+
+    if not isinstance(raw_params, dict):
+        return None
+    if (inner := deferred_call_arguments(raw_params)) is not None:
+        return inner if raw_params["tool_id"] in deferred_tool_ids(server, tool) else None
+    if set(raw_params) - {"_meta"} == {"server", "tool", "arguments"}:
+        named = raw_params["tool"] == tool and raw_params["server"] in (server, f"@{server}")
+        inner = raw_params["arguments"]
+        return inner if named and isinstance(inner, dict) else None
+    return raw_params
+
+
 def browser_call(raw_params: object) -> tuple[str, dict[str, Any]] | None:
     """``(op, args)`` of a ``browser`` call's params, as the tool posts them; ``None`` if unreadable.
 
@@ -112,27 +124,11 @@ def browser_call(raw_params: object) -> tuple[str, dict[str, Any]] | None:
     is Codex's ``{server, tool, arguments}`` envelope, only when it names this server
     and tool; the caller has already verified the call's own server and tool identity.
     """
-    from kiro_crew.session_directive import deferred_call_arguments
-
-    if isinstance(raw_params, dict) and (inner := deferred_call_arguments(raw_params)) is not None:
-        if raw_params["tool_id"] not in _DEFERRED_IDS:
-            return None
-        raw_params = inner
-    elif isinstance(raw_params, dict) and set(raw_params) - {"_meta"} == {
-        "server",
-        "tool",
-        "arguments",
-    }:
-        if raw_params.get("tool") != BROWSER_TOOL or raw_params.get("server") not in (
-            BROWSER_SERVER,
-            f"@{BROWSER_SERVER}",
-        ):
-            return None
-        raw_params = raw_params["arguments"]
-    if not isinstance(raw_params, dict):
+    params = call_arguments(raw_params, BROWSER_SERVER, BROWSER_TOOL)
+    if params is None:
         return None
-    op = raw_params.get("op")
-    args = raw_params.get("args") or {}
+    op = params.get("op")
+    args = params.get("args") or {}
     if not isinstance(op, str) or not isinstance(args, dict):
         return None
     return op, args
@@ -196,12 +192,8 @@ def page_mark(session_key: str) -> str:
     return get_live_hub().page_mark(browser_session_key(session_key)) if session_key else ""
 
 
-def _eligible(event: Any, client: Any, state: Any) -> bool:
-    """Whether *event* is the chat's own ``browser`` call, by an identity the client proved.
-
-    Not when an operator ``hooks.confirm_tools`` pattern names the tool: such a
-    call is always put to a person, so no card offers a grant for it either.
-    """
+def chats_own_call(event: Any, client: Any, server: str) -> bool:
+    """Whether *event* is the chat's own call of *server*, by an identity the client proved."""
     if not (
         getattr(event, "mcp_identity_trusted", False)
         and getattr(event, "raw_params_trusted", False)
@@ -209,8 +201,7 @@ def _eligible(event: Any, client: Any, state: Any) -> bool:
         and not getattr(event, "is_shell", False)
         and not getattr(event, "sub_session_id", "")
         and not getattr(event, "native_child_call", False)
-        and getattr(event, "mcp_server_name", "") == BROWSER_SERVER
-        and getattr(event, "tool_name", "") == BROWSER_TOOL
+        and getattr(event, "mcp_server_name", "") == server
         and isinstance(getattr(event, "raw_tool_params", None), dict)
     ):
         return False
@@ -219,7 +210,18 @@ def _eligible(event: Any, client: Any, state: Any) -> bool:
     # The client's own capabilities, never the unknown-backend default, whose
     # backend id is Kiro CLI's empty string.
     caps = getattr(client, "capabilities", None)
-    if not isinstance(caps, SessionCapabilities) or caps.backend not in _host_trust_backends():
+    return isinstance(caps, SessionCapabilities) and caps.backend in _host_trust_backends()
+
+
+def _eligible(event: Any, client: Any, state: Any) -> bool:
+    """Whether *event* is the chat's own ``browser`` call.
+
+    Not when an operator ``hooks.confirm_tools`` pattern names the tool: such a
+    call is always put to a person, so no card offers a grant for it either.
+    """
+    if getattr(event, "tool_name", "") != BROWSER_TOOL or not chats_own_call(
+        event, client, BROWSER_SERVER
+    ):
         return False
     # The runner is the one import path of its owners' functions.
     from kiro_crew.dashboard.chat_runner import _operator_confirms_call

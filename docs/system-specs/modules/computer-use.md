@@ -3221,6 +3221,29 @@ turn-boundary signal kiro-cli does not have:
    legitimate action. A secure record contributes only role/subrole/title, so
    fingerprinting never reads credential bytes.
 
+   **The control a card names.** A call numbers its control, so a card could say only
+   `Click in Messages` for the button that sends. The dashboard's card now reads the control's
+   name from this cache, in this process (`card_control.name_for`): no new walk, no wait, and
+   never the call's own words. It is the title, or the description of a control that has only that; a
+   field's value is content and never a name, and of a password field nothing is said. It is cut to 60 characters and shown in quotes, as another app's text
+   (`computerCallTitle` turns quote marks inside it into `'`). The card says `control not known` for
+   a click at a point, a control with no name, an expired or missing snapshot, a sub-agent's call (it reads windows under a session the card does
+   not know) and a harness that does not mark such calls (`browser_host_trust.chats_own_call`:
+   Kiro CLI and the Kiro Agent engine do). Cards outside the chat and the panel keep their titles.
+
+   The window can be read again while the card is open, and the number then be another
+   control's. So the card's control (window and fingerprint) is kept (`show`), put in force by the
+   person's yes just before the engine is told (`allow`), and step 3 of the dispatch refuses the one run
+   the yes was for when its number meets another control or another window (`checked`), as a
+   `ReadAgain`. Of several windows of the app the card names the one read last. A control named by
+   its description is held to it in the driver's own lookup as well (`ElementRec.held_to_value`),
+   whose drift check reads the title alone. The refusal reads: `the person allowed this for "Send", and element_index 4 is now AXButton
+   "Cancel".` A call with no
+   card, or whose card named no control, is checked as before. What is kept is in memory, by a digest
+   of the call. It ends with the card's answer, or once the call ran, or a snapshot's TTL after the yes; past 512
+   open cards a further one names nothing. Pinned by
+   `test_computer_use_card_control.py`.
+
    **A backend whose lookup checks drift makes no walk for it.** The native macOS
    and Windows drivers declare `lookup_checks_drift`. On macOS every element verb
    finds its element through `macos_driver._addressed`, which walks at the model's
@@ -10842,7 +10865,7 @@ row, a card's head row and a run's one-row face, beside Stop listening too. No s
 panel in compact faces on the panel's columns, answered as in the chat. A question an
 approval took the face of comes back at the first question still open, its answers kept
 (`useQuestionCard` `resumes`). The approval
-(`DesktopAgentApproval.tsx`) shows the request in `--text-strong`, in full and never
+(`DesktopAgentApproval.tsx`) names a Computer Use call by what it does, to which control and where, in the words of the steps (`computerCallTitle`: `Click "Send" in Messages`; `Click in Messages, control not known` when the gateway has no name for it, see "The control a card names"), never by the tool's name alone, and so does the chat's card (a request whose server the gateway does not know, the chat's announcement and the cards outside the chat keep the title they get); the gateway's warning about a request it could not verify stays before the words, and a tool of the same name on another server keeps its own. It shows the request in `--text-strong`, in full and never
 cut, under a head row that holds the run's Stop and what the card is, `Needs your OK`
 (`card_needs_ok`; `Stopping` once a Stop is on its way), so a request long enough to hide its answers below still says that one is wanted; then Deny and Allow at the last row's right end. The request and its
 answers are one body that scrolls, so Stop stays in view. A card taller than the room
@@ -12886,6 +12909,7 @@ Pinned by `test_desktop_agent_drawing_items.py`, `test_desktop_agent_drawing_chi
 | `computer_use/atspi_text.py` | Which parts of a long AT-SPI text a walk reads, and how they stand together |
 | `computer_use/credential_fields.py` | Takes credentials out of the texts of a tree or an app list, read whole and together, before any is cut |
 | `computer_use/render.py` | Tree/app-list rendering, `fingerprint`, secure placeholder |
+| `computer_use/card_control.py` | The control an approval card names: its name in this session's last reading of the window (`name_for`), the note of what a card named (`show`, `allow`) and the refusal of the allowed call that would meet another control (`checked`). `dashboard/computer_card.py` puts the name on the card |
 | `computer_use/index.py` | `SnapshotIndex`: TTL, cap, `resolve`, `end_turn`, the shared index's sweep of expired entries, drift message, and `ReadAgain`, the drift or stale refusal after which the window is read again |
 | `computer_use/item_list_macos.py` | `ItemList`: the rows of the list of notes in Apple Notes that a macOS walk reads, when the others are slow |
 | `computer_use/tree_cut.py` | Which records a tree over `TREE_RESPONSE_BUDGET` shows: `wanted` (their order), `shown_lines` (the rows, and a line for each gap), platform-free |

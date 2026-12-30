@@ -44,6 +44,7 @@ from test_computer_use_ffi import _H_ELEMENT, _TID_ELEMENT, _FakeFn, _Fakes
 from test_computer_use_macos_read_timeout import _stall
 
 from kiro_crew.computer_use import backend as cu_backend
+from kiro_crew.computer_use import card_control
 from kiro_crew.computer_use import index as cu_index
 from kiro_crew.computer_use import lookup_drift, macos_driver, macos_ffi, macos_ffi_ax
 from kiro_crew.computer_use import service as cu_service
@@ -303,6 +304,31 @@ class TestTheDriverRefusesWithTheFact:
         assert fact is not None and fact.index == rec.index
         assert fact.now is not None and fact.now.title == "Delete"
         assert _acted(fakes, handles) == []
+
+    @pytest.mark.parametrize("card", [True, False])
+    def test_a_control_a_card_named_by_its_description(
+        self, card: bool, keystone: Path, mac: _Fakes
+    ):
+        """The card's control is held to that name; a call with no card keeps the title check."""
+        _enable(keystone)
+        handles = _stage(mac)
+        _retitle(mac, handles[_SHOWN], "")
+        mac.ax.attrs[(handles[_SHOWN], "AXDescription")] = mac.new_string("Send")
+        _dispatch(TOOL_GET_STATE, app=_APP.name, screenshot=False)
+        cached = cu_index.get_shared_index().get(_APP.window_key, session_key=_SESSION)
+        assert cached is not None
+        index = next(rec.index for rec in cached.elements if rec.value == "Send")
+        args = {"app": _APP.name, "element_index": index}
+        control = card_control.name_for(_SESSION, _APP.name, index)
+        assert control is not None and control.name == "Send"
+        if card:
+            assert card_control.show(_SESSION, TOOL_CLICK, args, control)
+            card_control.allow(_SESSION, TOOL_CLICK, args)
+        mac.ax.attrs[(handles[_SHOWN], "AXDescription")] = mac.new_string("Cancel")
+        mac.ax.calls.clear()
+        answered = _dispatch(TOOL_CLICK, **args)
+        assert answered.startswith(ERROR_PREFIX) is card, answered
+        assert bool(_acted(mac, handles)) is not card
 
     def test_an_index_past_the_window(self, fakes: _Fakes):
         handles = _stage(fakes)

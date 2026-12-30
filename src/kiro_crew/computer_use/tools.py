@@ -142,6 +142,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping
 from kiro_crew import _facade_mirror
 from kiro_crew.computer_use import (
     app_identity,
+    card_control,
     desktop_agent,
     display_awake,
     enable_state,
@@ -571,6 +572,13 @@ def _dispatch(
             # (as ``computer_type_text`` and ``computer_press_key`` once were) must
             # still be refused here rather than typing into an uninspectable target.
             raise ValidationError(ARG_ELEMENT_INDEX, "required")
+        # The control a person allowed on this call's card, and no other. Deferred for the
+        # same reason: it names what is on the screen.
+        if rec is not None:
+            rec, another = card_control.checked(session_key, tool_name, clean, target, rec)
+            if another:
+                budget = _mutation_walk_budget(svc, target, session_key=session_key)
+                deferred = ReadAgain(another, budget=budget)
 
     # (3d) POINTER-REQUEST SHAPE — one-of(element_index | x+y), the method/target
     #      match, and the button enum, all resolved into a frozen request whose

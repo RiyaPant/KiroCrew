@@ -1236,6 +1236,9 @@ class ElementRec:
     #: macOS: :attr:`value` is the element's description, which it has instead of a value. No
     #: tool's text shows this.
     described: bool = False
+    #: An approval card named it by :attr:`value`, so the element that is pressed must have
+    #: that one too (``card_control.checked``).
+    held_to_value: bool = False
     #: Windows: where the breadth-first walk reached this element, wrappers counted.
     #: The element lookup walks to it. -1 for a record no Windows walk made.
     walk_position: int = -1

@@ -1266,7 +1266,8 @@ def _addressed(
         if element is None or found is None:
             yield lookup_drift.refused(rec.index, None)
             return
-        if render.fingerprint(found) != render.fingerprint(rec):
+        renamed = rec.held_to_value and render.known_by(found)[1] != render.known_by(rec)[1]
+        if renamed or render.fingerprint(found) != render.fingerprint(rec):
             yield lookup_drift.refused(rec.index, found)
             return
         aim = structured.Aimed(
