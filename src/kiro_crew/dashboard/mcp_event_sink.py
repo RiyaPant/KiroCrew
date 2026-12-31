@@ -203,18 +203,20 @@ class McpEvents:
             await self.bots.stop()
 
 
-def _held_texts(orch: Any, home: Path, events: LocalEvents) -> Any:
-    """The hidden store of remote rows' wake texts, registered for hand-over, while
-    ``mcp_gateway.resource_subscriptions`` serves remote servers (``enabled`` and
-    ``remote_enabled``); else None, and nothing of remote events is imported."""
-    from kiro_crew.dashboard.mcp_subscription_switches import config_in_force
-
-    subs = getattr(config_in_force(orch).mcp_gateway, "resource_subscriptions", None)
-    if not (getattr(subs, "enabled", False) is True and getattr(subs, "remote_enabled", False)):
-        return None
+def _held_texts(home: Path, events: LocalEvents) -> Any:
+    """The hidden store of remote rows' wake texts, registered for hand-over. Its file is
+    made by the first remote row only: until then every read answers "no remote row",
+    so a local row's send goes as before. Registered whatever the switches say: a remote
+    row may still owe entries or wait in the inbox after they are turned off."""
     from kiro_crew.channel_host import held_text
     from kiro_crew.events.api import HEALTH_RETRYING
-    from kiro_crew.events.remote_held_texts import FILENAME, KIND, EventHeldTexts, row_of
+    from kiro_crew.events.remote_held_texts import (
+        FILENAME,
+        KIND,
+        EventHeldTexts,
+        head_event,
+        row_of,
+    )
 
     def lost(ref: str) -> None:
         row = events.get(row_of(ref))
@@ -225,16 +227,29 @@ def _held_texts(orch: Any, home: Path, events: LocalEvents) -> Any:
                 "an event was lost: its text was gone when the chat took it",
             )
 
-    texts = EventHeldTexts(store_path(home).parent / FILENAME, on_lost=lost)
+    def owes(ref: str) -> bool:
+        return head_event(events, row_of(ref))[0] == ref
+
+    texts = EventHeldTexts(store_path(home).parent / FILENAME, on_lost=lost, owes=owes)
     held_text.register(KIND, texts)
     return texts
+
+
+def _remote_on(orch: Any) -> bool:
+    """Whether remote servers' events are served: both remote switches on."""
+    from kiro_crew.dashboard.mcp_subscription_switches import config_in_force
+
+    subs = getattr(config_in_force(orch).mcp_gateway, "resource_subscriptions", None)
+    return (
+        getattr(subs, "enabled", False) is True and getattr(subs, "remote_enabled", False) is True
+    )
 
 
 def _remote_holders(orch: Any, source: McpSource, home: Path, texts: Any) -> Any:
     """The remote servers' holders; they sign in through the running resource service's
     admission."""
     from kiro_crew.events.remote_mcp_source import RemoteEventHolders, remote_specs
-    from kiro_crew.mcp_gateway.resource_subscriptions_retire import active_service
+    from kiro_crew.mcp_gateway.resource_subscriptions import active_service
 
     def provider_of(session_key: str) -> Any:
         sessions = getattr(orch.dashboard_state, "sessions", None)
@@ -245,9 +260,23 @@ def _remote_holders(orch: Any, source: McpSource, home: Path, texts: Any) -> Any
         remote_specs(store_path(home).parent),
         service=active_service,
         provider_of=provider_of,
-        enabled=lambda: active_service() is not None,
+        # Read at each call, so turning remote events off stops them while running.
+        enabled=lambda: _remote_on(orch) and active_service() is not None,
         texts=texts,
     )
+
+
+async def refresh_remote_events(orch: Any) -> None:
+    """Bring the running MCP source's remote holders to the switches in force
+    (``RemoteEventHolders.refresh``); nothing while no source runs."""
+    found = getattr(getattr(orch, "dashboard_state", None), "_mcp_events", None)
+    remote = getattr(found, "remote", None)
+    if remote is None:
+        return
+    try:
+        await remote.refresh()
+    except Exception:  # noqa: BLE001 - the next switch change or start tries again
+        logger.warning("events: the remote holders could not follow the switches", exc_info=True)
 
 
 async def start_mcp_events(
@@ -285,25 +314,19 @@ async def start_mcp_events(
     # Opened off the loop: another connection may hold the file's write lock.
     events = await asyncio.to_thread(LocalEvents, store_path(home), inbox)
     from kiro_crew.dashboard import mcp_watch_turns
+    from kiro_crew.events.remote_held_texts import holding_sender
+    from kiro_crew.events.remote_mcp_source import RoutedHolders
 
-    texts = await asyncio.to_thread(_held_texts, orch, home, events)
-    remote: Any = None
-    build_event: Any = signed_event
-    if texts is not None:
-        from kiro_crew.events.remote_held_texts import holding_builder
-
-        # A remote row's wake text stays hidden; the inbox gets a reference (``remote``
-        # is read at each send, once it is made below).
-        build_event = holding_builder(
-            signed_event, lambda row: remote is not None and remote.is_remote_row(row), texts
-        )
+    texts = _held_texts(home, events)
+    # A marked (remote) row's wake text stays hidden; the inbox gets a reference.
+    send = holding_sender(inbox, signed_event, texts, events)
     source = McpSource(
         events,
-        build_event=build_event,
+        build_event=signed_event,
         permitted=_permitted_for(lambda: orch.dashboard_state, owned),
         # The Receiver decides whether the row's chat is gone.
         gone=functools.partial(chat_gone.address_gone, lambda: orch.dashboard_state),
-        async_send=inbox,
+        async_send=send,
         on_watch_stop=mcp_watch_turns.stop_notice(orch),
         on_watch_notice=mcp_watch_turns.watch_notice(orch),
         compose_wake=mcp_watch_turns.wake_body,
@@ -320,11 +343,8 @@ async def start_mcp_events(
             spec, resolve_overlay_dir(orch._cfg.mcp_gateway.overlay_dir)
         ),
     )
-    remote = _remote_holders(orch, source, home, texts) if texts is not None else None
-    if remote is not None:
-        from kiro_crew.events.remote_mcp_source import RoutedHolders
-
-        holders = RoutedHolders(holders, remote)
+    remote = _remote_holders(orch, source, home, texts)
+    holders = RoutedHolders(holders, remote)
     source.bind(holders)
     found = McpEvents(source, holders, servers, owned, bots, events, remote)
     # A pull request watch's wake turn reports its start and end to its row, through
@@ -607,7 +627,7 @@ def _resource_key_held(session_key: str, server: str, event: str, arguments: dic
     """The ``mcp-event:`` key of *event* with *arguments* when *session_key* holds it as
     a resource subscription on *server*, else ``""``."""
     from kiro_crew.mcp_gateway.resource_events_http import event_uri
-    from kiro_crew.mcp_gateway.resource_subscriptions_retire import active_service
+    from kiro_crew.mcp_gateway.resource_subscriptions import active_service
 
     service = active_service()
     uri = event_uri(event, arguments)
@@ -621,7 +641,7 @@ async def _not_held(found: McpEvents, state: Any, session_key: str, server: str)
     """The refusal of a server this session may not ask about; it names the settings
     when *server* is a remote server of the session and remote events are off."""
     refusal = f"Refused (server_not_attached): {server!r} is not a server this gateway holds."
-    if found.remote is not None:
+    if found.remote is not None and found.remote.on():
         return refusal
     sessions = getattr(state, "sessions", None)
     provider = sessions.get_provider(session_key) if sessions is not None else None
