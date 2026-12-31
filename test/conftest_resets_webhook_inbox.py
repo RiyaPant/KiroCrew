@@ -14,3 +14,9 @@ def _no_running_webhook_inbox(_floor_monkeypatch):
     inbox = sys.modules.get("kiro_crew.dashboard.webhook_inbox")
     if inbox is not None:
         _floor_monkeypatch.setattr(inbox, "_running", None)
+    # The same for the wake inbox's webhook half (``channel_servers.webhook_wake_inbox``).
+    wake = sys.modules.get("kiro_crew.dashboard.webhook_wake_inbox")
+    if wake is not None:
+        _floor_monkeypatch.setattr(wake, "_running", None)
+        _floor_monkeypatch.setattr(wake, "_starting", False)
+        _floor_monkeypatch.setattr(wake, "_failed", False)

@@ -49,6 +49,10 @@ logger = logging.getLogger(__name__)
 
 BATCH_MAX = 20
 BATCH_TEXT_MAX = 32 * 1024
+#: A webhook message's row (``dashboard.webhook_wake_inbox.EVENT_TYPE``): always alone.
+WEBHOOK_TYPE = "kiro.webhook.message"
+#: What its hand-over answers for a row already the chat's queue card.
+WEBHOOK_CARDED = "waiting in the chat's queue"
 #: How many rows one look sets aside at most. Past it, a look only drops what it can.
 #: shortcut: a replacement further back than this is not seen before the row it replaces
 #: runs; carry the look's keys across windows if a sender ever keeps that many waiting.
@@ -116,8 +120,9 @@ class Row:
 
     @property
     def alone(self) -> bool:
-        """Whether it never shares a turn."""
-        return self.signed is None or self.job
+        """Whether it never shares a turn. A webhook message keeps its own frame and rights
+        (``dashboard.webhook_wake_inbox``)."""
+        return self.signed is None or self.job or self.event.get("type") == WEBHOOK_TYPE
 
     @property
     def key(self) -> str | None:
@@ -492,7 +497,13 @@ class Batcher:
         from kiro_crew.channel_host.deliver import _holds_delivery, _ids_on_disk
         from kiro_crew.dashboard.chat_utils_slots import slot_history_key
 
-        wanted = {row.id for row in rows if row.signed is not None}
+        # Not a webhook message's: its own hand-over saves the chat's row before it lets the
+        # row go, where an unsaved row in memory would count here (``webhook_wake_inbox``).
+        wanted = {
+            row.id
+            for row in rows
+            if row.signed is not None and row.event.get("type") != WEBHOOK_TYPE
+        }
         slot = self._slot()
         # What the tab holds in memory, never loading a window it has not loaded yet.
         loaded = getattr(slot, "loaded_messages", None)
@@ -541,7 +552,7 @@ class Batcher:
         await self._rest()
         self._see_turns()
         if self._busy():
-            return await self._wait_busy(port, address)
+            return await self._wait_busy(port, address, receive)
         await self.restore(port, address)
         held: dict[str, Row] = {}
         self._refused = {}
@@ -676,17 +687,39 @@ class Batcher:
                     reason=self._refused.get(lease["delivery_id"], ""),
                 )
 
-    async def _wait_busy(self, port: Port, address: str) -> bool | None:
+    async def _wait_busy(self, port: Port, address: str, receive: Receiver) -> bool | None:
         """The chat runs a turn: nothing starts, and the first row says why it waits. No row
-        is handed over here, so a turn that ends meanwhile cannot skip the rules above."""
+        is handed over here, so a turn that ends meanwhile cannot skip the rules above;
+        only a webhook message at the head, which keeps its own rules, goes in as the
+        chat's webhook card (``dashboard.webhook_wake_inbox``)."""
         lease = await self._call(port.claim, address=address)
         if lease is None:
             return None
+        if lease["event"].get("type") == WEBHOOK_TYPE:
+            return await self._webhook_card(port, lease, receive)
         await self._call(
             port.release,
             delivery_id=lease["delivery_id"],
             lease=lease["lease"],
             reason="the session runs a turn",
+        )
+        return False
+
+    async def _webhook_card(self, port: Port, lease: dict, receive: Receiver) -> bool:
+        """Hand a busy chat's head webhook row to *receive*, which puts it in the queue as
+        its card or settles it; any other answer leaves it waiting. The inbox keeps order,
+        so the next one gets its card once this one leaves the queue (a message sent while
+        the chat is busy gets its card at once, from the send)."""
+        delivery_id = lease["delivery_id"]
+        try:
+            answer = await receive(Message(delivery_id, lease.get("sender", ""), lease["event"]))
+        except Exception as exc:  # noqa: BLE001 - tried again by the next look
+            answer = NotNow(f"failed: {type(exc).__name__}")
+        if answer is None:
+            await self._call(port.ack, delivery_id=delivery_id, lease=lease["lease"])
+            return True
+        await self._call(
+            port.release, delivery_id=delivery_id, lease=lease["lease"], reason=answer.reason
         )
         return False
 

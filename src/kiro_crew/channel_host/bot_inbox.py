@@ -170,6 +170,10 @@ class BotInbox(NoQuietTime):
         joined, self._joined = self._joined, None
         if joined is not None:
             await joined.reader.remove_reader(PREFIX)
+            from kiro_crew.dashboard import webhook_wake_inbox_boot
+
+            # A webhook to a Bot still needs a Bot handler when this one leaves.
+            webhook_wake_inbox_boot.bot_reader_left()
 
     async def send(self, address: str, event: dict[str, Any]) -> None:
         """Store *event* for the Bot *address* through the chat wakes' send. Raises
@@ -359,6 +363,14 @@ class BotInbox(NoQuietTime):
         from kiro_crew.channel_host.wake_receiver import row_meta, wake_line
 
         event = message.event
+        from kiro_crew.dashboard import webhook_wake_inbox_boot
+
+        if await webhook_wake_inbox_boot.takes(thread.inbox, event):
+            # A webhook message to this Bot: handed over as the webhook path does.
+            from kiro_crew.dashboard import webhook_wake_inbox
+
+            slug = slug_in(thread.inbox) or ""
+            return await webhook_wake_inbox.receive_bot(thread.tab, slug, message)
         signed = await asyncio.to_thread(wake_rights.event_follows, thread.inbox, event)
         if signed is None and not await asyncio.to_thread(wake_rights.key_readable):
             self._no_key()

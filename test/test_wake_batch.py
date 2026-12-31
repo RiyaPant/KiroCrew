@@ -409,6 +409,59 @@ async def test_a_busy_chat_hands_nothing_over(key: None, home: Path, chat: Chat)
     assert box["waiting"] == 1 and box["first"]["reason"] == "the session runs a turn"
 
 
+def _webhook(event_id: str) -> dict[str, Any]:
+    return wake_rights.signed_event(
+        CHAT.inbox, event_id, NOW, "x", follows=False, kind=wake_batch.WEBHOOK_TYPE, own=False
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("answer", "acked"), [(None, True), (NotNow("queued"), False)])
+async def test_a_busy_chats_head_webhook_message_goes_in_as_its_card(
+    key: None, home: Path, chat: Chat, answer: NotNow | None, acked: bool
+) -> None:
+    """A webhook message keeps its own rules: at the head of a busy chat it is handed over,
+    so it shows as the chat's webhook card and a cancel can drop it."""
+    store, address = _store(home)
+    store.send(address=address, event=_webhook("whk_1"))
+    batcher = wake_batch.Batcher(build(_orch(_busy_slot()), ENTRY), CHAT)
+    handed: list[Any] = []
+
+    async def receive(message: Any) -> NotNow | None:
+        handed.append(message.event["id"])
+        return answer
+
+    assert await batcher.dispatch(store, address, receive) is acked
+    assert handed == ["whk_1"]
+    assert _left(store, address) == ((0, 0) if acked else (1, 0))
+
+
+@pytest.mark.asyncio
+async def test_a_webhook_message_the_chat_holds_still_goes_to_its_hand_over(
+    key: None, home: Path, chat: Chat
+) -> None:
+    """The chat's row in memory is no proof it is saved: the webhook hand-over saves it
+    before it lets the row go, so the batch never drops one as already run."""
+    store, address = _store(home)
+    store.send(address=address, event=_webhook("whk_1"))
+    slot = _idle_slot()
+    slot.messages = [{"role": "user", "meta": {DELIVERY_ID_META_KEY: "whk_1"}}]
+    batcher = wake_batch.Batcher(build(_orch(slot), ENTRY), CHAT)
+    handed: list[str] = []
+
+    async def receive(message: Any) -> NotNow | None:
+        handed.append(message.event["id"])
+        return None
+
+    await batcher.dispatch(store, address, receive)
+    assert handed == ["whk_1"]
+
+
+def test_a_webhook_message_never_shares_a_turn() -> None:
+    rows = [_row(_ev("evt_a_1")), _row(_webhook("whk_1"), signed=False), _row(_ev("evt_a_2"))]
+    assert [len(turn) for turn in wake_batch.plan(rows, NOW).turns] == [1, 1, 1]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("follows", [True, False])
 async def test_a_refusal_of_one_kind_lets_another_kind_start(

@@ -1762,6 +1762,23 @@ it keeps; the time lives in cron instead of the inbox store.
   `webhook_connection` action `remove`, the one agent path that ends a connection;
   `cancel` takes no connection id and answers a `wht_` id as any unknown id. Delivery is
   not touched.
+- **Webhook messages (`channel_servers.webhook_wake_inbox`, off by default).** With it on,
+  `POST /api/hooks/send` writes each message for a chat or Bot to this inbox (only a local
+  `{path, account}` entry; any other takes the old path) as a `kiro.webhook.message` row
+  signed with no right (`follows=False`, `own=False`) whose `text` is a fixed line and whose
+  data names only the id, the connection's `wht_` id and its cut mark. The text, label,
+  frame and admission sit first in `webhooks/wake-texts.db`, hidden with the tokens
+  (`dashboard/webhook_wake_inbox.py`). The Receiver and the Bot handler hand such a row to
+  that module before anything else (`webhook_wake_inbox_boot.takes`), which settles it by
+  the webhook inbox's rules (queue card, transcript, drops, connection, bell) and delivers
+  it with today's webhook frame and rights; the row never shares a turn (`Row.alone`), is
+  never folded or counted as a wake, and at the head of a busy chat goes in as its webhook
+  card (`Batcher._webhook_card`). The batch never drops one as already run: the chat's row
+  in memory is no proof it is saved, so the hand-over saves it before it lets the row go.
+  A row that cannot be checked (the signing key is unreadable) waits. A Bot's message
+  needs the Bot handler, so this module joins one when MCP event subscriptions did not
+  (`ensure_bot_reader`). An older build shows the fixed line, untrusted. Tests:
+  `test/test_webhook_wake_inbox.py`.
 - **A kept pause.** The gateway sets one such one-time schedule itself: the rest of a
   conductor's `wait` that a queued message ended (`dashboard/kept_pause.py`,
   [learn-cron-dashboard](learn-cron-dashboard.md), "A conductor's kept pause"). Its job is
