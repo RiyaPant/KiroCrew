@@ -23,6 +23,7 @@ from aiohttp import web
 from kiro_crew import model_registry
 from kiro_crew.config.fields import _coerce_bool
 from kiro_crew.cron import (
+    CronPendingMismatch,
     CronStoreBusy,
     CronStoreUnreadable,
     is_valid_timezone,
@@ -1900,12 +1901,19 @@ async def api_cron_update(request: web.Request) -> web.Response:
     own_hand = not (relayed_by_pane(request) or is_admitted_card_step(request))
     if own_hand and is_host_owner_dashboard_request(request):
         kwargs["by_owner"] = True
+    from kiro_crew.dashboard.handlers import undo_identity_guard as undo_guard
+
+    undo_guard.arm_cron_update(request, kwargs)
     try:
         job = await _persist_holding_folder(
             state,
             str(kwargs.get("chat_folder_id") or ""),
             lambda: state.crons.update_job_async(job_id, **kwargs),
         )
+    except CronPendingMismatch:
+        if "expect_revision" not in kwargs:
+            raise
+        return undo_guard.changed_since_apply()
     except _ChatFolderGone:
         return _unknown_chat_folder_response()
     except CronStoreBusy:

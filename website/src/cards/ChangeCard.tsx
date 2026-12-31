@@ -20,7 +20,8 @@ import { i18nT } from '../i18n/t'
 import { fmtUnit, toDate, type FormatUnit } from '../i18n/format'
 import { cardsApi, CARD_FINISHED_STATUSES, HOOKS_QUERY_KEY, WORKFLOW_DEFINITIONS_QUERY_KEY, type Card, type CardChange } from '../api/cards'
 import { CardChanges, reachNames } from './CardChanges'
-import { cardChanges, cardTitle, FALLBACK_ICON, scopeRepeatsTitle, specFor } from './cardRegistry'
+import { cardChanges, cardTitle, FALLBACK_ICON, scopeRepeatsTitle, selfChangeName, specFor } from './cardRegistry'
+import { knownUndoUnavailableText } from './undoUnavailable'
 import { oneShotRunAt } from './oneShot'
 import { CardRow, UserInputs } from './kindBodies'
 import CardResultLine from './CardResultLine'
@@ -81,11 +82,14 @@ function safeHttpUrl(value: string): string {
 }
 
 
-/** The widen warning; an import card names the servers it would run unasked. */
+/** The widen warning; an import card names the servers it would run unasked, and a
+ *  card that trusts an app to run code says that, as its row does. */
 function widenText(card: Card): string {
   const row = card.kind === 'crewmate.import' ? card.changes.find(c => c.field === 'template_auto_approve') : undefined
   const servers = row ? reachNames(row.after) : ''
   if (servers) return i18nT('components.changeCards.risk_widen_import', { servers })
+  const name = card.changes.some(c => c.field === 'app_trust') ? selfChangeName(card) : ''
+  if (name) return i18nT('components.changeCards.risk_widen_trust_app', { name })
   return i18nT('components.changeCards.risk_widen')
 }
 
@@ -357,7 +361,11 @@ export default function ChangeCard({ card, store, refresh, remove, slot }: Chang
   const rows = cardChanges(card)
   const leadFields = spec?.leadFields ?? []
   const lead = leadFields.flatMap(f => rows.filter(c => c.field === f))
-  const rest = rows.filter(c => !c.field || !leadFields.includes(c.field))
+  // A trust row naming only the app says what the widen warning above it says (see
+  // widenText), so the warning carries it alone; one naming a repository stays.
+  const trusted = card.risk === 'widen' ? selfChangeName(card) : ''
+  const saidByWarning = (c: CardChange) => !!trusted && c.field === 'app_trust' && c.after === trusted
+  const rest = rows.filter(c => (!c.field || !leadFields.includes(c.field)) && !saidByWarning(c))
   const shownProblem: CardProblem | null = failure && failureKey !== closedProblem ? failure : null
   // A terminal refusal (the bot or folder is gone) leaves no press to make, even
   // once its line is closed; the line asks for a new card.
@@ -575,6 +583,14 @@ export default function ChangeCard({ card, store, refresh, remove, slot }: Chang
               <div className="mt-3" data-testid="change-card-owner-only">
                 <OwnerOnlyNotice message={i18nT('components.changeCards.refusal_owner_only')} />
               </div>
+            )}
+            {/* Read before the press: what this card's change cannot take back, styled as
+                the warning it is, so a quiet line does not read like a reversible press. */}
+            {card.status === 'pending' && !expired && knownUndoUnavailableText(card.undo_unavailable_reason) && (
+              <p className="mt-3 mb-0 flex items-start gap-2 rounded-md border border-warn/30 bg-warn-subtle px-3 py-2 text-[13px] leading-5 text-text" data-testid="change-card-no-undo">
+                <AlertTriangle size={14} className="mt-[3px] shrink-0 text-warn" aria-hidden="true" />
+                <span>{knownUndoUnavailableText(card.undo_unavailable_reason)}</span>
+              </p>
             )}
             {expired && <p className="mt-3 mb-0 text-[12px] text-muted" data-testid="change-card-expired">{i18nT('components.changeCards.expired', { name: author })}</p>}
 

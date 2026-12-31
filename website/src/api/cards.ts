@@ -51,6 +51,14 @@ export const CARD_KINDS = [
   'workflow.update',
   'hook.create',
   'restart.gateway',
+  'app.install',
+  'app.update',
+  'app.uninstall',
+  'app.enable',
+  'app.disable',
+  'skill.install',
+  'skill.remove',
+  'plugin.import',
 ] as const
 export type CardKind = typeof CARD_KINDS[number]
 
