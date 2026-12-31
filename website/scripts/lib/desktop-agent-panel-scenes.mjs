@@ -118,8 +118,8 @@ export function panelScenes(kit) {
       },
     }
   }
-  /** A run that ends while nobody looks, and then the pointer on the icon. */
-  const looked = (rows, next, ending) => ({
+  /** A run that ends while nobody looks, with *waiting* requests behind it, and then the pointer on the icon. */
+  const looked = (rows, next, ending, waiting = 0) => ({
     // The reply comes last: a run whose reply is in reads as over.
     state: RUNNING, rows: rows.filter(row => row.role !== 'assistant'), ...quiet, view0: 'mark',
     act: async (page, ctl) => {
@@ -127,7 +127,7 @@ export function panelScenes(kit) {
       await page.waitForTimeout(400)
       ctl.history(rows)
       for (const row of rows.filter(r => r.role === 'assistant')) ctl.push('chat_message', onSlot(row))
-      await endRun(page, ctl, agentState(next), ending); await viewIs(page, 'orb'); await over(page); await viewIs(page, 'island')
+      await endRun(page, ctl, agentState(next, { waiting }), ending); await viewIs(page, waiting ? 'mark' : 'orb'); await over(page); await viewIs(page, 'island')
     },
   })
   const refused = (name, why, line, after = async () => {}) => ({
@@ -207,6 +207,14 @@ export function panelScenes(kit) {
         await cross(page, true)
       },
     },
+    { name: 'panel-waiting', ...running, state: { ...RUNNING, waiting: 1 }, view0: 'mark', keepPointer: true, act: over, check: page => text(page, 'waiting', 'Queued requests: 1') },
+    {
+      name: 'panel-waiting-stopped', ...running, state: { ...RUNNING, waiting: 1 }, view0: 'mark', keepPointer: true,
+      routes: (path, route) => (path === '/api/computer-use/desktop-agent/stop' ? json(route, { ...agentState({ state: 'stopped', reason: 'person', helpers: true }), cleared: 1 }).then(() => true) : false),
+      act: async page => { await over(page); await el(page, 'stop').click() },
+      check: page => text(page, 'waiting', 'Queued requests stopped too: 1. Their words are in the chat.'),
+    },
+    { name: 'panel-waiting-next', ...looked([...ROWS, DONE_REPLY], { state: 'idle', reason: 'done' }, 'done', 1), keepPointer: true, check: async page => { await shows(page, 'reply', 'stop'); await text(page, 'waiting', 'Queued requests: 1') } },
     { name: 'panel-paused', ...running, state: agentState({ state: 'paused', reason: 'takeover', target_app: 'Notes' }), view0: 'mark', keepPointer: true, act: over, check: page => shows(page, 'stop', 'resume') },
     {
       name: 'panel-card-waits', ...running, view0: 'mark',

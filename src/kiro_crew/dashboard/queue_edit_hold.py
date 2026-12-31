@@ -32,6 +32,13 @@ logger = logging.getLogger(__name__)
 #: restart never restores a hold nobody is still editing under. The value maps
 #: each editor's holder id to its deadline.
 EDIT_HOLD_KEY = "_edit_holds"
+#: On the words of a desktop request whose turn has not come (``dashboard.desktop_queue``).
+#: In-memory only, as the key above. They are held as under an open editor: nothing a person
+#: sent runs, and what the system injects does.
+WAITS_KEY = "_desktop_waits"
+#: On the card whose Run now stopped the turn before it: at the head, it passes those that wait
+#: for the desktop agent, since the person picked it. In-memory only.
+PASSES_KEY = "_passes_desktop_waits"
 # The open editor renews the hold every 30 s (``QueueStack``), so this bounds
 # how long a tab closed or killed mid-edit keeps the queue waiting.
 EDIT_HOLD_SECONDS = 90.0
@@ -56,24 +63,48 @@ def _live(until: Any) -> bool:
     return isinstance(until, float) and until > _clock()
 
 
-def edit_held(item: dict[str, Any]) -> bool:
+def being_edited(item: dict[str, Any]) -> bool:
     """Whether any of *item*'s editors is open and its deadline has not passed."""
     return any(_live(until) for until in _holds(item).values())
 
 
+def edit_held(item: dict[str, Any]) -> bool:
+    """Whether *item* is being edited, or waits for its turn at the desktop agent
+    (:data:`WAITS_KEY`)."""
+    return item.get(WAITS_KEY) is True or being_edited(item)
+
+
+def head_passes(slot: Any) -> bool:
+    """Whether the card at the head of *slot*'s queue passes one that waits there for the desktop
+    agent (:data:`PASSES_KEY`). It goes alone: the person picked no other."""
+    queue = getattr(slot, "_queue", ())
+    return any(item.get(PASSES_KEY) is True for item in queue[:1]) and any(
+        item.get(WAITS_KEY) is True for item in queue
+    )
+
+
 def queue_edit_held(slot: Any) -> bool:
-    """Whether any entry of *slot*'s queue is held for an open editor."""
-    return any(edit_held(item) for item in getattr(slot, "_queue", ()))
+    """Whether any entry of *slot*'s queue is held for an open editor, or waits for the desktop
+    agent with none that passes it at the head."""
+    held = being_edited if head_passes(slot) else edit_held
+    return any(map(held, getattr(slot, "_queue", ())))
 
 
-def edit_hold_blocks_user_turn(slot: Any, *, run_now: bool = False) -> bool:
+def edit_hold_blocks_user_turn(
+    slot: Any, *, run_now: bool = False, selected: "str | None" = None
+) -> bool:
     """Whether an open editor keeps a person's turn on *slot* from starting.
 
     The one check every path that starts a user turn asks: the queue drain
     (a turn's end, a queued arrival, a responsive send, a restored card) and the
     composer's send on an idle slot. Only a card's Run now (*run_now*) passes,
-    because the person picked that entry to go first.
+    because the person picked that entry to go first. An entry that was *selected* passes the
+    others that wait for the desktop agent, and none is started while it waits itself.
     """
+    if selected:
+        if any(item.get(WAITS_KEY) is True for item in slot._queue if item.get("id") == selected):
+            return True
+        return not run_now and any(being_edited(item) for item in slot._queue)
     return not run_now and queue_edit_held(slot)
 
 

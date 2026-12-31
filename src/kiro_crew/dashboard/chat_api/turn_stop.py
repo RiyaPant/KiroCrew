@@ -1619,13 +1619,24 @@ async def api_chat_slot_interrupt(request: web.Request) -> web.Response:
     assert body is not None  # read_bounded_json returns (dict, None) on success
     queue_id = body.get("queue_id")
     from kiro_crew.dashboard.crew_api_app_turn import app_row_replay_refusal
+    from kiro_crew.dashboard.queue_edit_hold import PASSES_KEY, WAITS_KEY
 
     entry = next((item for item in slot._queue if item.get("id") == queue_id), None)
     refusal = app_row_replay_refusal(slot, entry)
+    chosen = entry if queue_id else next(iter(slot._queue), None)
+    if refusal is None and chosen is not None and chosen.get(WAITS_KEY) is True:
+        # It starts by itself after the desktop agent's requests before it, so it stops no turn.
+        refusal = web.json_response(
+            {"error": "this request waits for its turn", "code": "queue_item_unavailable"},
+            status=409,
+        )
     if refusal is not None:
         if slot._stop_state == "soft_pending" and slot._stop_generation == claim_generation:
             slot._stop_state = "idle"
         return refusal
+    if chosen is not None and slot._stop_generation == claim_generation:
+        # So it goes before a request of the desktop panel that waits in this chat.
+        chosen[PASSES_KEY] = True
     chosen_restored = False
     promoted = False
     if queue_id and slot._stop_generation == claim_generation:

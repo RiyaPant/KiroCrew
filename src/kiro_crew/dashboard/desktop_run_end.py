@@ -191,6 +191,7 @@ class RunStop:
         """No await: what is owned is taken in the moment of the press. *slot* is the chat of
         *run*, or ``None`` when it is closed: then only its sub-agents are left to end.
         *escalate*: whether it can be the second press on the chat's Stop."""
+        from kiro_crew.dashboard import desktop_run
         from kiro_crew.dashboard.chat_utils_slots import effective_session_key
         from kiro_crew.subagent_manager import spawn_tree
 
@@ -205,7 +206,9 @@ class RunStop:
         self._waited: set[Any] = set()
         if slot is not None:
             slot._desktop_stopping = True
-            self._waited = {entry.get("id") for entry in slot._queue}
+            # A request of the panel stays queued: its turn says that it was not started.
+            queue = [entry for entry in slot._queue if not desktop_run.is_request(slot, entry)]
+            self._waited = {entry.get("id") for entry in queue}
         self._bound = asyncio.get_running_loop().call_later(STOP_KEEP_SECS, self._let_go)
         self._discard()
         self._stopping = _track(state, self._stop_turn(escalate=escalate))
