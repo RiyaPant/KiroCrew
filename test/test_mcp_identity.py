@@ -182,6 +182,28 @@ def test_a_runner_call_that_could_start_something_else_is_no_package(entry: dict
         ("command:C:/acme/Server.EXE --stdio", "command:c:/ACME/*", True),
         ("command:C:/acme/Server.EXE --stdio", "command:c:/acme/server --stdio", True),
         ("command:C:/acme/Server.EXE --stdio", "command:c:/other/*", False),
+        # A Windows program's argument written with ``\``, by the rule with either slash.
+        ("command:C:/tools/srv.exe --root 'C:\\data'", "command:srv --root C:\\data", True),
+        ("command:C:/tools/srv.exe --root 'C:\\data'", "command:srv --root C:/data", True),
+        (
+            "command:C:/tools/srv.exe --root 'C:\\data'",
+            "command:C:\\tools\\srv.exe --root C:\\data",
+            True,
+        ),
+        ("command:C:/tools/srv.exe --root 'C:\\data'", "command:srv --root C:/other", False),
+        ("command:C:/t/srv.exe '--root=C:\\data'", "command:srv --root=C:\\data", True),
+        ("command:C:/t/srv.exe '.\\server.py'", "command:srv ./server.py", True),
+        # A URL keeps its ``\``.
+        (
+            "command:python.exe server.py --upstream 'https://good.com\\@evil.com/mcp'",
+            "command:python server.py --upstream https://good.com/*",
+            False,
+        ),
+        # A rule that matched the argument as written still does.
+        ("command:C:/t/srv.exe --sep '\\'", "command:srv --sep [!/]", True),
+        ("command:C:/tools/srv.exe --root 'C:\\data'", "command:srv --root C:[A-z]data", True),
+        # A program with no Windows mark keeps its arguments as written.
+        ("command:/opt/srv --root 'a\\b'", "command:/opt/srv --root a/b", False),
         ("command:server.cmd", "command:*.exe", False),
         ("command:/opt/acme/Server", "command:server", False),
         ("command:/opt/acme/bin/server", "https://opt", False),

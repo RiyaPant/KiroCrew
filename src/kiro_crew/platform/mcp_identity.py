@@ -257,12 +257,29 @@ def _match_command_line(item: str, pattern: str) -> bool:
         return False
     program = words[0] if "/" in wanted[0] else ntpath.basename(words[0])
     spellings, rule = [program, _without_launcher(program)], wanted[0]
+    args = folded = words[1:]
     if spellings[0] != spellings[1] or re.match("[A-Za-z]:/", words[0]):
         # A Windows program: its file names have no case, and a rule may leave the suffix out.
         spellings, rule = [s.casefold() for s in spellings], rule.casefold()
+        # Its arguments are also read with ``\`` as ``/``, as the rule already is, so
+        # ``C:\data`` in the entry and ``C:\data`` or ``C:/data`` in the rule are one
+        # spelling (:func:`_windows_path_spelling`; a URL keeps its ``\``). The
+        # arguments as written still count, so no rule matches less.
+        folded = [_windows_path_spelling(a) for a in args]
     if not any(fnmatch.fnmatchcase(s, rule) for s in spellings):
         return False
-    return len(wanted) == 1 or _match_args(words[1:], wanted[1:])
+    if len(wanted) == 1 or _match_args(args, wanted[1:]):
+        return True
+    return folded != args and _match_args(folded, wanted[1:])
+
+
+def _windows_path_spelling(arg: str) -> str:
+    """*arg* with ``\\`` read as ``/``, as a Windows path reads, unless it holds a URL.
+
+    A URL keeps its ``\\``: read as ``/`` it could name another host to a rule that
+    pins one (``https://good.com\\@evil.com``).
+    """
+    return arg if "://" in arg else arg.replace("\\", "/")
 
 
 def _match_args(args: Sequence[str], wanted: Sequence[str]) -> bool:
