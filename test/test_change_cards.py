@@ -86,6 +86,9 @@ def test_a_secret_card_has_no_value_field_at_all():
                 ("session.pool_agent", "", "builder", "code_exec"),
                 ("telemetry.enabled", False, True, "normal"),
                 ("browser.choice", "kiro_chromium", "user_chrome", "widen"),
+                # On, an older build that takes a waiting wake runs it unjudged.
+                ("channel_servers.wake_policy_at_claim", False, True, "widen"),
+                ("channel_servers.wake_policy_at_claim", True, False, "tighten"),
                 ("browser.choice", "auto", "headless", "tighten"),
                 ("browser.live.mask_passwords", True, False, "widen"),
                 ("browser.local_network_access", False, True, "widen"),

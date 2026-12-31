@@ -3029,6 +3029,19 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     }
   },
   {
+    "id": "developer.check-a-wake-up-s-permissions-when-it-runs",
+    "label": "Check a wake-up's permissions when it runs",
+    "labelKey": "pages.settings.devSwitchesSection.wake_policy_at_claim",
+    "hint": "Off, the check is made at the wake-up's set time, as before.",
+    "tab": "developer",
+    "type": "toggle",
+    "occurrence": 1,
+    "params": {
+      "sub": "feature-previews"
+    },
+    "configKey": "channel_servers.wake_policy_at_claim"
+  },
+  {
     "id": "developer.connected-computers",
     "label": "Connected computers",
     "labelKey": "connectedComputers.preview.label",

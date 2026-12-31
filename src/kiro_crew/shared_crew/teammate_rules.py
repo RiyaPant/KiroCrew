@@ -241,6 +241,8 @@ OWNER_RULES: Final[tuple[OwnerRule, ...]] = (
             "dashboard.sso_login_flags",
             "dashboard.terminal.shell",
             "skills.approval_required",
+            # When a schedule's wake is judged against policy.
+            "channel_servers.wake_policy_at_claim",
         ),
     ),
     OwnerRule(

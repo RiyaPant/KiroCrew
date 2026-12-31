@@ -254,7 +254,7 @@ async def test_a_loop_job_is_no_schedule_of_the_chat(
         return "dashboard:tab-1"
 
     monkeypatch.setattr(chat_wakes, "session_key_of", session_key)
-    monkeypatch.setattr(chat_wakes, "governance_refusal", lambda *_a: None)
+    monkeypatch.setattr(chat_wakes, "governance_refusal", lambda *_a, **_k: None)
     wakes = await _started()
     try:
         job_id = await _loop(wakes)

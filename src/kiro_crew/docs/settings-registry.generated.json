@@ -2269,6 +2269,16 @@
       "guidable": false
     },
     {
+      "id": "developer.check-a-wake-up-s-permissions-when-it-runs",
+      "label": "Check a wake-up's permissions when it runs",
+      "tab": "developer",
+      "route": "/settings/developer/feature-previews?highlight=key%3Achannel_servers.wake_policy_at_claim",
+      "hint": "Off, the check is made at the wake-up's set time, as before.",
+      "configKey": "channel_servers.wake_policy_at_claim",
+      "searchWords": "wake policy at claim, schedule policy check, governance check wake, cron capability at claim",
+      "guidable": true
+    },
+    {
       "id": "developer.connected-computers",
       "label": "Connected computers",
       "tab": "developer",

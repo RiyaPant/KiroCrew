@@ -1165,6 +1165,21 @@ class ChannelServersConfig:
             restart=True,
         ),
     )
+    wake_policy_at_claim: bool = field(
+        default=False,
+        metadata=_meta(
+            "Check a wake-up's permissions when it runs",
+            "When on, a wake-up a chat scheduled (the schedule tool) that waits for a busy "
+            "or closed chat is checked against policy and the chat's profile each time it is "
+            "handed to the chat, not at its set time, and one that is no longer allowed does "
+            "not run, even while the chat is closed. Off (the default), the check is made at "
+            "its set time; one sent while this was on is still checked each time it is "
+            "handed to the chat. An older build runs "
+            "a waiting wake-up without this check. Not in an LTS build. Takes effect after a "
+            "restart.",
+            restart=True,
+        ),
+    )
     join_waiting_messages: bool = field(
         default=False,
         metadata=_meta(
@@ -1219,6 +1234,7 @@ def build_channel_servers_config(data: dict[str, Any]) -> ChannelServersConfig:
         # gateway refuses it by name (``chat_wakes.entry_error``), not the local default.
         wakes=dict(wakes) if isinstance(wakes, dict) else wakes,
         webhook_inbox=data.get("webhook_inbox") is True,
+        wake_policy_at_claim=data.get("wake_policy_at_claim") is True,
         join_waiting_messages=data.get("join_waiting_messages") is True,
         join_waiting_max_messages=SectionReader(ChannelServersConfig, data).read(
             "join_waiting_max_messages",
