@@ -486,7 +486,7 @@ class _TurnSource:
     def ends(self) -> list[str]:
         return [call[1] for call in self.calls if "ended" in call[3]]
 
-    def streaked(self, slot_key: str) -> bool:
+    def wakes(self, chat: str) -> bool:
         return False
 
 

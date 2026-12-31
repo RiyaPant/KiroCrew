@@ -1043,7 +1043,8 @@ async def _on_error(turn: _ChatTurn, exc) -> None:
     # AcpError, so they land here -- and a member slot is exactly the
     # population that runs there. Reporting only in the AcpError branch would
     # leave the loops this bound exists for never backing off.
-    slot._last_turn_cause = turn_cause(exc)  # For any turn: a watch's wake turn too.
+    # For any turn, a watch's wake turn too, read as the loop's report below reads it.
+    slot._last_turn_cause = turn_cause(exc, _err_meta)
     _note_cycle_start_failure(slot.key, exc, self_wake=turn._wake_cycle is not None)
     # The SIBLING of the failed-cycle report in the AcpError branch (_on_acp_error_card),
     # for the same reason the start-failure report is duplicated here: a
