@@ -2,10 +2,10 @@
 
 Every gateway on 127.0.0.1 shares one browser cookie jar. A hub page with
 embedded panes holds its live siblings' ``mc_token_<port>`` /
-``mc_refresh_<port>`` cookies there, so once the jar passes the prune
-threshold, whole ports are dropped longest-unissued first, only until the jar
-is back under it: dead ports go, live ones (which keep re-issuing) stay, and
-the jar still always shrinks.
+``mc_refresh_<port>`` cookies there, and other localhost apps add their own.
+Only Kiro Crew's cookies count toward the prune threshold; expired ones go
+first, then whole ports longest-unissued first, and a port issued within the
+session lifetime stays unless the Crew cookies near the header limit.
 """
 
 from __future__ import annotations
@@ -43,9 +43,12 @@ def _isolated_refresh_state(tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPat
     )
 
 
-def _foreign_token(iat: float, size: int = 600) -> str:
+def _foreign_token(iat: float, size: int = 600, session_exp: float | None = None) -> str:
     """A token another gateway signed: readable payload, signature this one cannot check."""
-    payload = json.dumps({"sub": "alice", "iat": iat, "pad": "p" * size}).encode()
+    claims: dict[str, object] = {"sub": "alice", "iat": iat, "pad": "p" * size}
+    if session_exp is not None:
+        claims["session_exp"] = session_exp
+    payload = json.dumps(claims).encode()
     return base64.urlsafe_b64encode(payload).rstrip(b"=").decode() + ".c2lnbmVkLWVsc2V3aGVyZQ"
 
 
@@ -126,12 +129,57 @@ def test_a_refresh_keeps_live_siblings_and_drops_dead_ports_oldest_first() -> No
     assert not rt.cookie_jar_needs_pruning(_left(jar, expired))
 
 
-def test_a_jar_of_live_ports_alone_still_shrinks_under_the_threshold() -> None:
+def test_two_live_ports_beside_another_apps_cookies_keep_both_pairs() -> None:
+    now = time.time()
+    jar = _pair(LIVE[0], now - 120) | _pair(LIVE[1], now - 60) | {"other_app": "o" * 6000}
+    assert rt.prunable_foreign_port_cookies(jar, PORT) == []
+
+
+def test_another_apps_cookies_never_cause_a_deletion() -> None:
+    jar = _pair(DEAD[0], time.time() - 100 * HOUR) | {"other_app": "o" * 30000}
+    assert not rt.cookie_jar_needs_pruning(jar)
+    assert rt.prunable_foreign_port_cookies(jar, PORT) == []
+
+
+def test_a_jar_of_recent_ports_alone_is_left_alone() -> None:
     now = time.time()
     jar = _pair(LIVE[0], now - 120, 2000) | _pair(LIVE[1], now - 60, 2000)
-    stale = rt.prunable_foreign_port_cookies(jar, PORT)
-    assert _ports({name for name, _path in stale}) == {LIVE[0]}
-    assert not rt.cookie_jar_needs_pruning(_left(jar, {name for name, _path in stale}))
+    assert rt.cookie_jar_needs_pruning(jar)
+    assert rt.prunable_foreign_port_cookies(jar, PORT) == []
+
+
+def test_twenty_old_ports_are_pruned_and_a_recent_one_stays() -> None:
+    now = time.time()
+    old = range(6000, 6020)
+    jar = _pair(LIVE[0], now - 60)
+    for age, port in enumerate(old):
+        jar |= _pair(port, now - (100 - age) * HOUR)
+    expired = {name for name, _path in rt.prunable_foreign_port_cookies(jar, PORT)}
+    assert LIVE[0] not in _ports(expired)
+    assert _ports(expired) == set(old[: len(_ports(expired))])
+    assert not rt.cookie_jar_needs_pruning(_left(jar, expired))
+    last = f"_{old[len(_ports(expired)) - 1]}"
+    assert rt.cookie_jar_needs_pruning(_left(jar, {n for n in expired if not n.endswith(last)}))
+
+
+def test_an_expired_token_is_pruned_even_on_a_recent_port() -> None:
+    now = time.time()
+    lapsed = _foreign_token(now - 60, session_exp=now - 1)
+    jar = _pair(LIVE[0], now - 60, 3500) | {f"mc_token_{LIVE[1]}": lapsed}
+    jar[f"mc_refresh_{LIVE[1]}"] = _foreign_token(now - 60, session_exp=now + HOUR)
+    assert rt.prunable_foreign_port_cookies(jar, PORT) == [(f"mc_token_{LIVE[1]}", "/")]
+
+
+def test_recent_ports_still_go_oldest_first_near_the_header_limit() -> None:
+    now = time.time()
+    recent = range(8000, 8020)
+    jar: dict[str, str] = {}
+    for age, port in enumerate(recent):
+        jar |= _pair(port, now - (100 - age) * 60, 1000)
+    assert rt._crew_cookie_bytes(jar) > rt.COOKIE_JAR_HARD_LIMIT_BYTES
+    expired = {name for name, _path in rt.prunable_foreign_port_cookies(jar, PORT)}
+    assert _ports(expired) == set(recent[: len(_ports(expired))])
+    assert rt._crew_cookie_bytes(_left(jar, expired)) <= rt.COOKIE_JAR_HARD_LIMIT_BYTES
 
 
 def test_a_cookie_with_no_readable_issue_time_goes_first() -> None:
