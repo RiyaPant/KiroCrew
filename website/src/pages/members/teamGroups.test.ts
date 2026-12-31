@@ -97,6 +97,16 @@ describe('collapsed-team persistence', () => {
 })
 
 describe('unansweredQuestion', () => {
+  it('reads a question the raw steering note follows', () => {
+    const q = unansweredQuestion([msg('assistant', 'Close it?\n\n[STEERING steer-398b: I asked first.]')])
+    expect(q?.text).toBe('Close it?')
+  })
+
+  it('offers no choice that only the steering note quotes', () => {
+    const note = '[STEERING steer-398b: The notice offered\n[OPTIONS: Retry | Skip]\n]'
+    expect(unansweredQuestion([msg('assistant', `Done.\n\n${note}`)])).toBeNull()
+  })
+
   it('finds a trailing assistant question, stripping the option marker into chips', () => {
     const q = unansweredQuestion([
       msg('user', 'triage #12493'),

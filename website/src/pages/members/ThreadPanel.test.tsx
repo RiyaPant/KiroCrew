@@ -125,12 +125,35 @@ describe('ThreadPanel', () => {
     act(() => {
       threadLiveStore.apply({ slot: 'member-radar', mid: 'm-1', run_id: 'run-9', role: 'assistant', content: 'Yes, #4198 ' })
       threadLiveStore.apply({ slot: 'member-radar', mid: 'm-1', run_id: 'run-9', role: 'assistant', content: 'is covered.' })
+      threadLiveStore.apply({ slot: 'member-radar', mid: 'm-1', run_id: 'run-9', role: 'assistant', content: '\n\n[STEERING steer-398b: I' })
     })
     expect(screen.getByTestId('thread-reply-live')).toHaveTextContent('Yes, #4198 is covered.')
+    expect(screen.getByTestId('thread-reply-live')).not.toHaveTextContent('STEERING')
     act(() => {
       threadLiveStore.apply({ slot: 'member-radar', mid: 'm-1', run_id: 'run-9', role: 'assistant', content: 'Yes, #4198 is covered.', final: true })
     })
     expect(screen.queryByTestId('thread-reply-live')).toBeNull()
+  })
+
+  it('shows no steering note on the parent, on a stored reply or while only the note streams', async () => {
+    const note = '\n\n[STEERING steer-398b: I left it alone.]'
+    mockDetail.mockResolvedValue({
+      parent: { ...PARENT, content: `Overnight triage${note}` },
+      replies: REPLIES.map((r) => (r.role === 'assistant' ? { ...r, content: r.content + note } : r)),
+      in_flight: true,
+    })
+    renderPanel()
+    await screen.findByTestId('thread-parent')
+    act(() => {
+      threadLiveStore.apply({ slot: 'member-radar', mid: 'm-1', run_id: 'run-8', role: 'assistant', content: note })
+    })
+    expect(screen.queryByTestId('thread-reply-live')).toBeNull()
+    expect(screen.getByTestId('thread-replying')).toBeInTheDocument()
+    expect(screen.getByTestId('thread-panel')).toHaveTextContent('Overnight triage')
+    expect(screen.getByTestId('thread-panel')).not.toHaveTextContent(/STEERING|alone/)
+    act(() => {
+      threadLiveStore.apply({ slot: 'member-radar', mid: 'm-1', run_id: 'run-8', role: 'assistant', content: '', final: true })
+    })
   })
 
   // The crewmate bubble's own class spans whatever column holds it, and the side

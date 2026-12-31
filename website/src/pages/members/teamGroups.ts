@@ -1,6 +1,7 @@
 import type { ChatMessage } from '../../types'
 import type { CrewTeam, MemberRosterRow } from '../../api/client'
 import { parseOptions } from '../../app-sdk/protocol/options'
+import { extractSteeringAcks } from '../../app-sdk/protocol/steering'
 import { isStopEvent } from '../../lib/stopEvent'
 import { isSystemNoticeKind } from '../../lib/systemNotice'
 
@@ -140,7 +141,7 @@ export function unansweredQuestion(messages: readonly ChatMessage[]): OpenQuesti
     if (m.role === 'user') return null
     const content = typeof m.content === 'string' ? m.content : ''
     if (!content.trim()) continue
-    const parsed = parseOptions(content)
+    const parsed = parseOptions(extractSteeringAcks(content).cleaned)
     const text = parsed.text.trim()
     const asks = parsed.options.length > 0 || /[?？]\s*$/.test(text)
     if (!asks) return null

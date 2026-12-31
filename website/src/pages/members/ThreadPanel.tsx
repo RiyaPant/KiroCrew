@@ -27,6 +27,7 @@ import { ArrowUp, RotateCw, X } from 'lucide-react'
 import CrewAvatar from '../../components/CrewAvatar'
 import ErrorNotice from '../../components/ErrorNotice'
 import MarkdownRenderer from '../../components/MarkdownRenderer'
+import { extractSteeringAcks } from '../../app-sdk/protocol/steering'
 import MessageErrorBoundary from '../../components/MessageErrorBoundary'
 import { Btn, SendBtn } from '../../components/ui'
 import { useImeGuard } from '../../hooks/useImeGuard'
@@ -93,13 +94,14 @@ function ReplyRow({ slot, reply, pos, crewmateName, crewmateLabel, youLabel }: {
     )
   }
   const opens = opensCrewmateRun(pos)
+  const said = extractSteeringAcks(reply.content).cleaned
   return (
     <li className={`flex gap-2 ${opens ? 'mt-3' : 'mt-1'}`} data-testid="thread-reply" data-reply-from="assistant" data-thread-run={pos}>
       <div className="shrink-0" style={{ width: AVATAR_PX }}>{opens && <CrewAvatar seed={crewmateName} size={AVATAR_PX} />}</div>
       <div className={MATE_COLUMN}>
         {opens && <AuthorLine name={crewmateLabel || crewmateName} ts={reply.ts} align="left" />}
         <Bubble pos={pos} side="left">
-          <MessageErrorBoundary rawContent={reply.content}><MarkdownRenderer content={reply.content} softBreaks blockedLinks={reply.link_blocks} redactions={reply.redactions} redactionSlot={slot} /></MessageErrorBoundary>
+          <MessageErrorBoundary rawContent={said}><MarkdownRenderer content={said} softBreaks blockedLinks={reply.link_blocks} redactions={reply.redactions} redactionSlot={slot} /></MessageErrorBoundary>
         </Bubble>
       </div>
     </li>
@@ -268,6 +270,9 @@ export default function ThreadPanel({ slot, mid, crewmateName, crewmateLabel, on
 
   const parent = detail.data?.parent
   const parentIsUser = parent?.role === 'user'
+  // Without the note on a message the mate took mid-turn, as the main chat draws a reply.
+  const parentSaid = extractSteeringAcks(parent?.content ?? '').cleaned
+  const liveSaid = extractSteeringAcks(live?.text ?? '', { hidePartial: true }).cleaned
 
   return (
     <div
@@ -326,7 +331,7 @@ export default function ThreadPanel({ slot, mid, crewmateName, crewmateLabel, on
               <div className={MATE_COLUMN}>
                 <AuthorLine name={crewmateLabel || crewmateName} ts={parent.ts} align="left" />
                 <Bubble side="left" testId="thread-parent-bubble">
-                  <MessageErrorBoundary rawContent={parent.content}><MarkdownRenderer content={parent.content} softBreaks blockedLinks={parent.link_blocks} redactions={parent.redactions} redactionSlot={slot} /></MessageErrorBoundary>
+                  <MessageErrorBoundary rawContent={parentSaid}><MarkdownRenderer content={parentSaid} softBreaks blockedLinks={parent.link_blocks} redactions={parent.redactions} redactionSlot={slot} /></MessageErrorBoundary>
                 </Bubble>
               </div>
             </div>
@@ -346,7 +351,7 @@ export default function ThreadPanel({ slot, mid, crewmateName, crewmateLabel, on
           {replies.map((r, i) => (
             <ReplyRow key={r.id} slot={slot} reply={r} pos={positions[i] ?? 'single'} crewmateName={crewmateName} crewmateLabel={crewmateLabel} youLabel={youLabel} />
           ))}
-          {live && !live.error && (
+          {live && !live.error && liveSaid && (
             // The reply as it streams in: one crewmate bubble that grows, then
             // gives way to the stored row the terminal frame refetches.
             <li className="flex gap-2 mt-3" data-testid="thread-reply-live" aria-live="polite">
@@ -354,12 +359,12 @@ export default function ThreadPanel({ slot, mid, crewmateName, crewmateLabel, on
               <div className={MATE_COLUMN}>
                 <AuthorLine name={crewmateLabel || crewmateName} ts="" align="left" />
                 <Bubble side="left">
-                  <MessageErrorBoundary rawContent={live.text}><MarkdownRenderer content={live.text} streaming softBreaks /></MessageErrorBoundary>
+                  <MessageErrorBoundary rawContent={liveSaid}><MarkdownRenderer content={liveSaid} streaming softBreaks /></MessageErrorBoundary>
                 </Bubble>
               </div>
             </li>
           )}
-          {replying && !live?.text && (
+          {replying && !liveSaid && (
             <li className="flex items-center gap-1.5 mt-3 px-1 text-muted" data-testid="thread-replying" role="status">
               <span className="flex gap-0.5" aria-hidden="true">
                 <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" style={{ animationDelay: '0ms' }} />

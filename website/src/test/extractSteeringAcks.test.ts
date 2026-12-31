@@ -56,9 +56,33 @@ describe('extractSteeringAcks', () => {
     expect(cleaned).toBe('a  b')
   })
 
-  it('leaves an unclosed marker as prose', () => {
-    const input = 'a [STEERING steer-1: still streaming'
-    expect(extractSteeringAcks(input)).toEqual({ cleaned: input, acks: [] })
+  it.each([
+    ['a [STEERING steer-1: stopped here', 'a'],
+    ['a [STEERING steer-', 'a'],
+    ['a [STEERING steer-1: opened [PR\nThe rest.', 'a \nThe rest.'],
+    ['a [STEERING steer-1: ok] b [steering steer-2', 'a  b'],
+  ])('drops the marker a turn was stopped in, to the end of its line: %j', (input, cleaned) => {
+    expect(extractSteeringAcks(input).cleaned).toBe(cleaned)
+  })
+
+  it.each(['a [', 'a [STEER', 'see [STEERING', 'the [STEERING steer-1 form', 'a [STEERING steer- and an id'])(
+    'keeps a finished text that only looks like the start of one: %j', input => {
+      expect(extractSteeringAcks(input)).toEqual({ cleaned: input, acks: [] })
+    })
+
+  it('shows no part of a marker while it streams, and every other character', () => {
+    const answer = 'See [the notes](https://example.com). Applied it.'
+    const marker = '[STEERING steer-5657ec82-5aac: Read [PR #7](https://example.com/7)\nand ended the answer.]'
+    const whole = `${answer}\n\n${marker}\n\nMore.`
+    let before = ''
+    for (let end = 1; end <= whole.length; end++) {
+      const { cleaned } = extractSteeringAcks(whole.slice(0, end), { hidePartial: true })
+      // The text only grows, so what was read aloud or shown is never taken back.
+      expect(cleaned.startsWith(before)).toBe(true)
+      expect(`${answer}\n\nMore.`.startsWith(cleaned)).toBe(true)
+      before = cleaned
+    }
+    expect(before).toBe(`${answer}\n\nMore.`)
   })
 
   it('matches the real kiro-cli marker shape', () => {

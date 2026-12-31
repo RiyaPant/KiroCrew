@@ -2371,7 +2371,24 @@ Discord and Telegram renderers and the sidebar preview all take the frame's end
 from there. The dashboard's `extractSteeringAcks` (`app-sdk/protocol/steering.ts`)
 reads the same grammar: a `steer-<hex>` id in any case, then `]` at once, or blanks and a `:`. The stream filter holds a frame whose first `]` has arrived but whose
 balancing one has not, and ends it at that first `]` at flush or past
-`_MAX_STEER_MARKER_CHARS`. Every reader of the stream filter flushes it: `TurnDriver`
+`_MAX_STEER_MARKER_CHARS`. A finished text can end inside a frame, when the turn was
+stopped there: the whole-text strip and `extractSteeringAcks` drop it to the end of its
+line, once its `steer-` is there and only a `:` or the end follows the id. A shorter
+`[STEER…` tail is prose. While a reply streams, a page view passes `hidePartial`, which
+leaves the frame, and all that follows an open one, out from its `[` on.
+
+The dashboard's reply row keeps the frame, since the chat draws its summary as the
+"Steered" chip. So each other reader of that row or of its stream takes the frame out
+with one of these parsers: everything read aloud (`voice_reply.strip_markdown`, and
+`speechOf` in `voicePlayback.ts` before a streamed reply is cut into sentences), the
+desktop agent panel, the Mochi panel, the needs-me card, a thread's parent and replies,
+a subagent's live output, a workflow step's transcript, and the search in a chat and in
+the history. `kirocrew chat` and a task's refine turn wrap their stream in
+`driver.drop_steering_acks`, so the CLI's Stop hook and `--json` get the text it prints.
+Text it still holds at a tool call, an approval prompt, a model fallback or the end is
+read as finished text.
+
+Every reader of the stream filter flushes it: `TurnDriver`
 at the turn's end, and the native Slack turn (`_AnswerStream.release_quoted_hold`) at
 each tool call, approval prompt and the turn's end, so the text after such a frame is
 delivered.

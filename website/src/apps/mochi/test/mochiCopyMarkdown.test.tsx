@@ -55,6 +55,18 @@ describe('mochi ChatPanel copy-markdown button', () => {
     )
   })
 
+  it('neither shows nor copies the note on a message the agent took mid-turn', async () => {
+    const { container } = render(<Bubble animate={false}
+      message={assistantMessage('Pick one.\n\n[options: A|B]\n[STEERING steer-1a: Took it.]')} />)
+
+    expect(container).not.toHaveTextContent('STEERING')
+    expect(screen.queryByText('Took it.')).toBeNull()
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText(i18nT('apps.mochi.chatPanel.copy_markdown')))
+    })
+    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith('Pick one.'))
+  })
+
   it('renders no confirmation when the copy fails', async () => {
     vi.mocked(copyToClipboard).mockResolvedValueOnce(false)
     render(<Bubble animate={false} message={assistantMessage('the answer is 42')} />)

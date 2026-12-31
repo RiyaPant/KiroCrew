@@ -5,7 +5,9 @@ inline as ``[STEERING steer-<id>: <summary>]``. The summary is the model's own
 words, so it can hold a markdown link such as ``[PR #7](https://...)``. A frame
 therefore ends at the ``]`` that balances its own ``[``. A summary whose
 brackets never balance ends at the first ``]`` after the head, where every
-reader ended it before. An unclosed frame is no frame.
+reader ended it before. A frame nothing closes is one the turn was stopped in:
+:func:`strip_steering_acks`, which reads finished text, drops it to the end of
+its line, and no other reader takes it for a frame.
 
 Every Python reader of the frame takes its end from here: the channel stream
 filter and whole-text strip in ``messaging.driver``, the Discord and Telegram
@@ -31,6 +33,9 @@ STEER_MARKER_RE = re.compile(rf"^{_FRAME}$", re.IGNORECASE | re.DOTALL)
 _HEAD_RE = re.compile(r"\[STEERING\s+steer-[0-9a-f-]+", re.IGNORECASE)
 _PREFIX_SEARCH = re.compile(re.escape(STEER_PREFIX), re.IGNORECASE)
 _BRACKET_RE = re.compile(r"[\[\]]")
+#: A head with no id yet, and the room it is looked for in.
+_BARE_HEAD = ["[steering", "steer-"]
+_HEAD_ROOM = 64
 
 
 class SteerAck(NamedTuple):
@@ -120,11 +125,38 @@ def _summary_of(text: str, start: int, close: int) -> str | None:
 
 
 def strip_steering_acks(text: str) -> str:
-    """*text* without its complete frames; an unclosed ``[STEER…`` tail is the text's own."""
+    """A finished *text* without its frames, the one a stopped turn left open included."""
     out: list[str] = []
     pos = 0
     for ack in find_steering_acks(text):
         out.append(text[pos : ack.start])
         pos = ack.end
-    out.append(text[pos:])
+    rest = text[pos:]
+    cut = _open_frame(rest)
+    if cut is not None:
+        rest = rest[: cut[0]] + rest[cut[1] :]
+    out.append(rest)
     return "".join(out)
+
+
+def _open_frame(text: str) -> tuple[int, int] | None:
+    """The first frame in *text* that no ``]`` closes, to the end of its line.
+
+    After the id only a ``:`` or the text's end may come: a shorter ``[STEER…``
+    tail, or one that goes on in words, is prose.
+    """
+    for hit in _PREFIX_SEARCH.finditer(text, text.rfind("]") + 1):
+        start = hit.start()
+        head = _HEAD_RE.match(text, start)
+        if head is None:
+            # The text can end before the id's first character.
+            if len(text) - start < _HEAD_ROOM and text[start:].lower().split() == _BARE_HEAD:
+                return start, len(text)
+            continue
+        at = head.end()
+        while at < len(text) and text[at].isspace():
+            at += 1
+        if at == len(text) or text[at] == ":":
+            line = text.find("\n", at)
+            return start, len(text) if line < 0 else line
+    return None

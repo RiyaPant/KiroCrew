@@ -632,7 +632,7 @@ describe('NeedsMeHoverCard', () => {
   it('renders the ask body as markdown, the way the chat does', async () => {
     api.chatSlotDetail.mockResolvedValue({
       key: 'choice', running: false, total: 1, has_more: false, next_before: 0,
-      messages: [{ role: 'assistant', cls: '', content: 'Choose a target:\nprod first\n\nPick **one**:\n\n| Plan | Cost |\n| --- | --- |\n| Upgrade both | 2h |\n\nSee [the notes](https://example.com/notes).\n\n[OPTIONS: Upgrade both | Pin until next week]' } as ChatMessage],
+      messages: [{ role: 'assistant', cls: '', content: 'Choose a target:\nprod first\n\nPick **one**:\n\n| Plan | Cost |\n| --- | --- |\n| Upgrade both | 2h |\n\nSee [the notes](https://example.com/notes).\n\n[STEERING steer-398b: I asked first.]\n\n[OPTIONS: Upgrade both | Pin until next week]' } as ChatMessage],
     })
     mount()
     hover('choice')
@@ -644,6 +644,7 @@ describe('NeedsMeHoverCard', () => {
     expect(body.textContent).not.toContain('|')
     expect(body.textContent).not.toContain('**')
     expect(body.textContent).not.toContain('[OPTIONS')
+    expect(body.textContent).not.toContain('STEERING')
     // A single line break stays a break, as in the plain text this replaced.
     expect(body.querySelector('p')?.innerHTML).toMatch(/Choose a target:<br\s*\/?>/)
   })

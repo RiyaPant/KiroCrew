@@ -69,6 +69,12 @@ describe('ActivityViewer subagent reasoning', () => {
     expect(screen.getByTestId('thinking-body').textContent).toContain('Dave is in seat 1. Eve sits in seat 2.')
   })
 
+  it.each(['[STEER', '[STEERING steer-1a: I left', '[STEERING steer-1a: I left it.]'])(
+    'leaves the note on a message taken mid-run out of Output: %s', note => {
+      renderCard({ streaming: `Alice\n\n${note}` })
+      expect(screen.getByTestId('subagent-output-body').textContent?.trim()).toBe('Alice')
+    })
+
   it('draws no reasoning row for a card without reasoning', () => {
     renderCard({})
     expect(screen.queryByTestId('subagent-thinking')).toBeNull()

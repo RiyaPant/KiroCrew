@@ -322,8 +322,8 @@ const AssistantMessage = memo(function AssistantMessage({ content, isStreaming, 
   const text = isStreaming ? stripPartialOptionMarker(stripPartialGrillMarker(parsedText)) : parsedText
   // Pull kiro-cli's [STEERING …] acknowledgments out of the prose; render them as
   // chips instead of raw markers. Feed the cleaned text (marker removed) to the
-  // stream so the raw tag never renders.
-  const { cleaned: steerCleaned, acks: steerAcks } = useMemo(() => extractSteeringAcks(text), [text])
+  // stream so the raw tag never renders, nor the part of one still arriving.
+  const { cleaned: steerCleaned, acks: steerAcks } = useMemo(() => extractSteeringAcks(text, { hidePartial: isStreaming }), [text, isStreaming])
   const [smooth] = useState(() => loadChatConfig().streamMode !== 'immediate')
   // 1x = ~0.4s constant lag behind the live edge (see useSmoothStream's
   // LAG_SECS). The constant-latency controller bounds the lag for ANY model

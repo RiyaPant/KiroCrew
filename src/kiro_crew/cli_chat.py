@@ -1597,6 +1597,7 @@ async def _send_and_print(
     first of a session, which fires ``AgentSpawn`` and prints the spec's notices.
     """
     from kiro_crew.cli_chat_spec_hooks import start, stop, switched
+    from kiro_crew.messaging.driver import drop_steering_acks
 
     session_key = gate.session_key if gate is not None else _CLI_SESSION_KEY
     hooks, message = await start(
@@ -1630,9 +1631,10 @@ async def _send_and_print(
     try:
         # A call whose own silence timer ends the prompt is handed back to the
         # model inside this turn, on the same session (``acp.timed_out_continuation``).
-        # Each prompt's opening alternation placeholder is dropped (``drop_echo``).
+        # Each prompt's opening alternation placeholder is dropped (``drop_echo``), and
+        # so is the backend's note on a message it took mid-turn (``drop_steering_acks``).
         async for event in continue_timed_out_calls(
-            lambda prompt: drop_echo(provider.stream(prompt)), message
+            lambda prompt: drop_steering_acks(drop_echo(provider.stream(prompt))), message
         ):
             before = reply
             reply = refusal.fold(event, reply)

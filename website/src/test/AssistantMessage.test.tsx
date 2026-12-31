@@ -693,8 +693,13 @@ describe('AssistantMessage', () => {
   })
 
   it('strips the raw [STEERING] marker from the streamed prose', () => {
-    render(<AssistantMessage content={'Doing X [STEERING steer-abc: did Y]'} isStreaming={true} slotRunning={true} />)
+    const row = render(<AssistantMessage content={'Doing X [STEERING steer-abc: did Y]'} isStreaming={true} slotRunning={true} />)
     expect(screen.getByTestId('md')).not.toHaveTextContent('[STEERING')
+    // Nor any part of one that is still arriving, or that a Stop cut.
+    for (const [part, isStreaming] of [['[ST', true], ['[STEERING steer-abc: did', true], ['[STEERING steer-abc: did', false]] as const) {
+      row.rerender(<AssistantMessage content={`Doing X ${part}`} isStreaming={isStreaming} slotRunning={isStreaming} />)
+      expect(screen.getByTestId('md')).toHaveTextContent(/^Doing X$/)
+    }
   })
 
   it('spins and disables the Fork action while its fork is in flight', async () => {

@@ -42,7 +42,7 @@ from kiro_crew.dashboard.task_run_notices import runs_the_bell_leads_to
 from kiro_crew.execution_context import ExecutionContext, bind_session_execution
 from kiro_crew.hooks import FileTooLargeError, validate_file_path
 from kiro_crew.llm_helpers import RefusalHopText, _steer_host_deny, unfinished_turn_error
-from kiro_crew.messaging.driver import strip_steering_markers
+from kiro_crew.messaging.driver import drop_steering_acks, strip_steering_markers
 from kiro_crew.security import (
     is_sensitive_path,
     is_sensitive_resolved_path,
@@ -1773,7 +1773,7 @@ async def _run_refine(
             session_key, start_priority=start_priority
         )
         refusal = RefusalHopText()
-        async for event in client.stream(prompt):
+        async for event in drop_steering_acks(client.stream(prompt)):
             state._refine_text = refusal.fold(event, state._refine_text)
             if event.kind == EVENT_TEXT_CHUNK:
                 state._refine_text += event.text

@@ -135,10 +135,10 @@ class TestStripMarkdownPreview:
         prose = "Read the [STEERING] section first"
         assert strip_markdown_preview(prose) == prose
 
-        def reject(text: str) -> None:
-            assert "STEERING" in strip_markdown_preview(text)
+        def left_open(text: str) -> None:
+            assert strip_markdown_preview(text) == ""
 
-        assert_rejected_without_backtracking(reject, lambda n: "[STEERING steer-a: " * n)
+        assert_rejected_without_backtracking(left_open, lambda n: "[STEERING steer-a: " * n)
 
     def test_snake_case_survives(self):
         # Single underscores are NOT emphasis in intra-word positions; the

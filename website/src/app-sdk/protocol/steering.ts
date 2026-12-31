@@ -6,9 +6,12 @@ import { GATEWAY_SPACE_CLASS, gatewayIgnoreCase, isGatewaySpace } from './gatewa
 // distinct "Steered" chip (mirrors KiRoom's stripSteeringTag display-parity).
 // The frame grammar is the gateway's `find_steering_acks`, so both read the same reply as
 // only a steering note. A summary ends at the ']' balancing the frame's '[', else the first.
-const STEER_PREFIX_RE = new RegExp(`\\[${gatewayIgnoreCase('STEERING')}`, 'gu')
+// A frame nothing closes is one the turn was stopped in: it goes to the end of its line.
+const TAG = 'STEERING'
+const ID = 'STEER'
+const STEER_PREFIX_RE = new RegExp(`\\[${gatewayIgnoreCase(TAG)}`, 'gu')
 const STEER_HEAD_RE = new RegExp(
-  `\\[${gatewayIgnoreCase('STEERING')}[${GATEWAY_SPACE_CLASS}]+${gatewayIgnoreCase('steer')}-[0-9a-fA-F-]+`,
+  `\\[${gatewayIgnoreCase(TAG)}[${GATEWAY_SPACE_CLASS}]+${gatewayIgnoreCase(ID)}-[0-9a-fA-F-]+`,
   'uy',
 )
 
@@ -22,6 +25,36 @@ function summaryStart(content: string, start: number, close: number): number | n
   if (at === close) return close
   while (at < close && isGatewaySpace(content[at])) at++
   return at < close && content[at] === ':' ? at + 1 : null
+}
+
+const OPENER = `[${TAG} ${ID}-`
+
+/** How much of a frame's opener the whole of `tail` spells: OPENER.length for all of it, 0 for
+ *  text that is none. Blanks between the two words count as one. */
+function openerLength(tail: string): number {
+  let at = 0
+  for (let i = 0; i < tail.length; i++, at++) {
+    if (OPENER[at] === ' ' && isGatewaySpace(tail[i])) {
+      while (i + 1 < tail.length && isGatewaySpace(tail[i + 1])) i++
+    } else if (tail[i].toUpperCase() !== OPENER[at]) return 0
+  }
+  return at
+}
+
+/** Where a frame that starts at `start` and is not closed ends, or null when it is no frame:
+ *  after the id comes a ':' or nothing. While `streaming`, all that follows can still be its
+ *  summary. */
+function openEnd(content: string, start: number, streaming: boolean): number | null {
+  STEER_HEAD_RE.lastIndex = start
+  const head = STEER_HEAD_RE.exec(content)
+  if (head === null) {
+    return content.length - start < 64 && openerLength(content.slice(start)) === OPENER.length ? content.length : null
+  }
+  let at = start + head[0].length
+  while (at < content.length && isGatewaySpace(content[at])) at++
+  if (at < content.length && content[at] !== ':') return null
+  const line = streaming ? -1 : content.indexOf('\n', at)
+  return line < 0 ? content.length : line
 }
 
 /** The index of the ']' that balances each '[' that has one. One pass, so a reply
@@ -51,7 +84,21 @@ function joinAtSeam(kept: string, slice: string): string {
   return kept + slice.slice(leading - keep)
 }
 
-export function extractSteeringAcks(content: string): { cleaned: string; acks: string[] } {
+/** `content` without its steering notes, and the summary of each closed one.
+ *
+ *  `hidePartial` is for a reply that is still streaming: a note is left out from its first
+ *  character on, and one whose brackets do not balance yet is still being written. */
+export function extractSteeringAcks(
+  content: string,
+  { hidePartial = false }: { hidePartial?: boolean } = {},
+): { cleaned: string; acks: string[] } {
+  const { said, acks } = cutSteeringNotes(content, hidePartial)
+  return { cleaned: said.trimEnd(), acks }
+}
+
+/** As `extractSteeringAcks`, with the blanks at the end kept, for a reader that keeps its
+ *  place in a growing text: a blank is what ends a sentence. */
+export function cutSteeringNotes(content: string, hidePartial: boolean): { said: string; acks: string[] } {
   const acks: string[] = []
   const lastClose = content.lastIndexOf(']')
   const closers = balancedClosers(content)
@@ -63,24 +110,32 @@ export function extractSteeringAcks(content: string): { cleaned: string; acks: s
   let nextClose = -1
   for (const head of content.matchAll(STEER_PREFIX_RE)) {
     const start = head.index
-    if (start > lastClose) break
     // A head inside a marker already removed is part of that marker's summary.
     if (start < pos) continue
+    let end: number | null
     let close = closers.get(start)
-    if (close === undefined) {
-      if (nextClose < start) nextClose = content.indexOf(']', start)
-      close = nextClose
+    if (close === undefined && (hidePartial || start > lastClose)) end = openEnd(content, start, hidePartial)
+    else {
+      if (close === undefined) {
+        if (nextClose < start) nextClose = content.indexOf(']', start)
+        close = nextClose
+      }
+      const from = summaryStart(content, start, close)
+      end = from === null ? null : close + 1
+      const s = from === null ? '' : content.slice(from, close).trim()
+      if (s) acks.push(s)
     }
-    const from = summaryStart(content, start, close)
-    if (from === null) continue
-    const s = content.slice(from, close).trim()
-    if (s) acks.push(s)
+    if (end === null) continue
     const before = content.slice(pos, start)
     cleaned = afterMarker ? joinAtSeam(cleaned, before) : cleaned + before
     afterMarker = true
-    pos = close + 1
+    pos = end
   }
-  const rest = content.slice(pos)
+  let rest = content.slice(pos)
+  if (hidePartial) {
+    const open = rest.lastIndexOf('[')
+    if (open >= 0 && openerLength(rest.slice(open)) > 0) rest = rest.slice(0, open)
+  }
   cleaned = afterMarker ? joinAtSeam(cleaned, rest) : cleaned + rest
-  return { cleaned: cleaned.trimEnd(), acks }
+  return { said: cleaned, acks }
 }

@@ -12,6 +12,8 @@ describe('searchableText', () => {
 
   it('drops a trailing option-action close tag, which the bubble never shows', () => {
     expect(searchableText(msg('assistant', 'all done\n<!-- option-action:close=Done -->'))).toBe('all done')
+    expect(searchableText(msg('assistant', 'all done\n\n[STEERING steer-398b: I stopped.]'))).toBe('all done')
+    expect(searchableText(msg('streaming', 'all done\n\n[STEERING steer-398b: I st'))).toBe('all done')
   })
 
   it('strips <mcwidget> blocks (iframe content the highlighter cannot reach)', () => {
