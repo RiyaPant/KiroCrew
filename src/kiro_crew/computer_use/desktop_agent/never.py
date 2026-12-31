@@ -14,12 +14,17 @@ is made:
 * **a window with a password field** is refused by the loop from the window itself
   (``structured.Window.secure``).
 
+A chat on Approve for me leaves less to the person: only a control that commits something
+(:func:`commits`), which a draft, a view and a plain step do not (``items.waits_for_a_click``).
+
 The lists are strict on purpose: a word in them that means something harmless costs the
 person speed and nothing else. They hold the languages the dashboard speaks. A control
 named in another language is still judged by the decision model, which fails closed.
 """
 
 from __future__ import annotations
+
+from typing import Iterable
 
 from kiro_crew.computer_use import launch_macos
 
@@ -164,10 +169,63 @@ _ANSWERS: frozenset[str] = frozenset(
     "evet tamam devam uygula ठीक हाँ हां जारी ঠিক হ্যাঁ চালিয়ে".split()
 )
 
+#: Of those, the ones that lead on to the next page or message, which agrees to nothing.
+_STEPS: frozenset[str] = frozenset(
+    "next 下一步 次へ 다음 siguiente suivant weiter avanti avançar далее".split()
+)
+
 #: Words that end a run on a control and mean nothing in a request.
 _CONTROL_WORDS: frozenset[str] = frozenset(
     "archive bin block report call dial facetime join leave follow like record print eject "
     "merge approve deploy run execute import export upload disconnect disable enable".split()
+)
+
+#: Of the acts above, those that only open a draft or a choice, or that one Undo takes back.
+_DRAFTS: frozenset[str] = frozenset(
+    (
+        "reply, forward, share, book, reserve, format, replace all, "
+        "回复, 转发, 分享, 预订, 全部替换, 返信, 転送, 共有, 予約, すべて置換, "
+        "답장, 전달, 공유, 예약, 모두 바꾸기, "
+        "responder, reenviar, compartir, reservar, reemplazar todo, "
+        "répondre, transférer, partager, réserver, tout remplacer, ignorer, "
+        "antworten, weiterleiten, teilen, buchen, reservieren, alle ersetzen, "
+        "rispondi, inoltra, condividi, prenota, ignora, sostituisci tutto, "
+        "encaminhar, compartilhar, partilhar, substituir tudo, "
+        "ответить, переслать, поделиться, забронировать, заменить все, "
+        "yanıtla, ilet, paylaş, rezervasyon, tümünü değiştir, vazgeç, kapat, "
+        "जवाब, साझा, शेयर, बुक, बंद करें, উত্তর, শেয়ার, বুক, বন্ধ করুন"
+    ).split(", ")
+)
+#: What commits something and is no act of the list above, since a request may name it freely.
+_COMMITS: tuple[str, ...] = tuple(
+    (
+        "bin, call, dial, facetime, merge, approve, deploy, push, upload, authorise, terminate, "
+        "deactivate, unfriend, book now, reserve now, apply now, share now, update now, "
+        "start free trial, start trial, upgrade plan, change plan, make public, "
+        "cancel subscription, cancel plan, cancel order, cancel booking, close account, "
+        "block user, block contact, report user, report spam, leave server, leave group, "
+        "leave channel, archive repository, end meeting, end call, "
+        "推送, 合并, 部署, 批准, 拨打, 呼叫, 上传, 立即更新, 立即预订, 重启, 拉黑, 举报, 取消订阅, 取消订单, "
+        "退款, 解散, 退群, i\u0307zin ver, "
+        "place bid, bid now, add funds, withdraw funds, renew now, renew subscription, "
+        "cancel reservation, cancel flight, redeem, vote, sign document, go live, rollback, "
+        "roll back, stop instance, reboot, drop table, generate token, revoke access, "
+        "close pull request, create pull request, create release, "
+        "充值, 提现, 打赏, 投票, 报名, 取消预约, 解除绑定, 格式化, 开始直播, 续费, 投递简历, 签署"
+    ).split(", ")
+)
+#: What commits something only as the whole name: beside other words it is a topic or a view.
+_COMMITS_ALONE: frozenset[str] = frozenset(
+    "comment block report kick ban revoke disable replace reserve release sell trade withdraw "
+    "评论 预订 確定".split()
+)
+
+#: What has a word of the lists above and only changes how large a page is shown.
+_VIEWS: frozenset[str] = frozenset(
+    (
+        "reset zoom, zoom reset, 重置缩放, ズームをリセット, 확대/축소 초기화, restablecer zoom, "
+        "réinitialiser le zoom, zoom zurücksetzen, ripristina zoom, redefinir zoom, сбросить масштаб"
+    ).split(", ")
 )
 
 #: The first code point past Latin, Greek and Cyrillic. Below it a word stands between
@@ -175,45 +233,69 @@ _CONTROL_WORDS: frozenset[str] = frozenset(
 #: words run together or carry marks that are no letters, so a term is looked for anywhere.
 _WORDLESS_FROM = 0x0590
 
-_WORD_TERMS: frozenset[tuple[str, ...]]
-_ANYWHERE_TERMS: tuple[str, ...]
-
 
 def _words(text: str) -> tuple[str, ...]:
     """*text*'s words, folded: runs of letters and digits, an apostrophe or hyphen apart."""
     return tuple("".join(c if c.isalnum() else " " for c in text.casefold()).split())
 
 
+def _whole(name: str) -> str:
+    return " ".join(name.casefold().split()).rstrip(".…!")
+
+
 def _is_wordless(term: str) -> bool:
     return any(ord(c) >= _WORDLESS_FROM and c != "’" for c in term)
 
 
-_WORD_TERMS = frozenset(
-    _words(term) for terms in _ACTS.values() for term in terms if not _is_wordless(term)
-)
-_ANYWHERE_TERMS = tuple(
-    term.casefold() for terms in _ACTS.values() for term in terms if _is_wordless(term)
-)
-_LONGEST = max(len(term) for term in _WORD_TERMS)
+class _Terms:
+    """Words and phrases to find in a text: whole words, or anywhere where words run together."""
+
+    def __init__(self, terms: Iterable[str]) -> None:
+        kept = list(terms)
+        self._words = frozenset(_words(term) for term in kept if not _is_wordless(term))
+        self._anywhere = tuple(term.casefold() for term in kept if _is_wordless(term))
+        self._longest = max(map(len, self._words))
+
+    def named_in(self, text: str) -> bool:
+        folded = text.casefold()
+        if any(term in folded for term in self._anywhere):
+            return True
+        words = _words(text)
+        return any(
+            words[start : start + size] in self._words
+            for start in range(len(words))
+            for size in range(1, self._longest + 1)
+        )
+
+
+_HARD = [term for terms in _ACTS.values() for term in terms]
+_HARD_ACTS = _Terms(_HARD)
+_COMMITTING = _Terms([*(term for term in _HARD if term not in _DRAFTS), *_COMMITS])
 
 
 def names_hard_act(text: str) -> bool:
     """Whether *text* names an act a fast run never does."""
-    folded = text.casefold()
-    if any(term in folded for term in _ANYWHERE_TERMS):
-        return True
-    words = _words(text)
-    return any(
-        words[start : start + size] in _WORD_TERMS
-        for start in range(len(words))
-        for size in range(1, _LONGEST + 1)
-    )
+    return _HARD_ACTS.named_in(text)
+
+
+def commits(name: str) -> bool:
+    """Whether a control called *name* sends, deletes, pays, signs in, grants or the like."""
+    whole = _whole(name)
+    return whole not in _VIEWS and (whole in _COMMITS_ALONE or _COMMITTING.named_in(name))
+
+
+def only_answers(name: str) -> bool:
+    """Whether a control called *name* says yes to what stands elsewhere in its window."""
+    return _whole(name) in _ANSWERS - _STEPS
 
 
 def control_refused(name: str) -> bool:
     """Whether a control called *name* is one no run presses."""
-    whole = " ".join(name.casefold().split()).rstrip(".…!")
-    return whole in _ANSWERS or not _CONTROL_WORDS.isdisjoint(_words(name)) or names_hard_act(name)
+    return (
+        _whole(name) in _ANSWERS
+        or not _CONTROL_WORDS.isdisjoint(_words(name))
+        or names_hard_act(name)
+    )
 
 
 def app_refused(*, name: str, bundle_id: str) -> bool:
@@ -225,4 +307,12 @@ def app_refused(*, name: str, bundle_id: str) -> bool:
     )
 
 
-__all__ = ["APPS", "APP_NAMES", "app_refused", "control_refused", "names_hard_act"]
+__all__ = [
+    "APPS",
+    "APP_NAMES",
+    "app_refused",
+    "commits",
+    "control_refused",
+    "names_hard_act",
+    "only_answers",
+]

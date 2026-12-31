@@ -9715,6 +9715,20 @@ chat meanwhile wins. A Stop, or Computer Use turned off, meanwhile is still answ
   choices of the owner and win; Normal picked in the Settings row is stored as `off`, the same as
   nothing chosen, and does not. A default of Trust gives the panel no Trust. While the config
   cannot be read the chat is on Normal.
+- *What a press commits* (`computer_use/commit_rule.py`). In every chat on Approve for me, not
+  only the panel's, a click or a key press of the chat's own that sends, deletes, pays, signs in
+  or the like shows its card. Neither the engine's verdict nor a grant for the tool answers it
+  (`computer_card.asks_first`). The rule (`desktop_agent/items.py`, words in `never.py`) reads
+  the control's own name and kind in the chat's live reading of each window the app's name can
+  mean. "Next", "Reply" and "Reset zoom" are none, and "OK" is one only beside what it agrees to.
+  A text or picture with no press of its own counts as the button around it. Opening a menu,
+  scrolling and unfolding press nothing. Return, and a line break in a typed text, count in a
+  chat app, in a field for a message, beside a control that sends, and where the focus is not
+  known; never in a search field, as a browser's address bar is one. So do the shortcuts that
+  send, delete or quit. The rule only adds a card. It does not know every word: of 60 unusual
+  labels from web pages it found 11. A click at a point, or on a control with no name or no live
+  reading, stays with the engine's judgement, and so does a click in Crew's own browser. Pinned
+  by `test_desktop_agent_items.py` and `test_computer_use_commit_rule.py`.
 - *What follows its own rule.* A call of a sub-agent asks as under Normal
   ([subagent](subagent.md)), except one that the engine runs inside this chat's session, whose
   calls the engine judges as the chat's. A routine opens its chat in `desktop_routine`, on the default

@@ -386,6 +386,34 @@ class SnapshotIndex:
             entry = None if late else self._snapshots.get((session_key, app_key))
         return None if entry is None else entry.snap
 
+    def live_windows(self, query: str, *, session_key: str) -> tuple[Snapshot, ...]:
+        """This session's unexpired snapshots of the windows *query* may name: those of the app
+        with that very name, else those with it in their app's or their own name. All of them
+        for an empty one.
+
+        A driver looks a name up among all that is open, by rules of its own platform, so
+        *query* can still resolve to a window that is not here.
+        """
+        needle = query.strip().lower()
+        stamp = time.monotonic()
+        with self._lock:
+            live = [
+                entry.snap
+                for (session, _window), entry in self._snapshots.items()
+                if session == session_key and stamp - entry.snap.captured_at <= self._ttl
+            ]
+
+        def names(snap: Snapshot) -> tuple[str, ...]:
+            app = snap.app
+            return tuple(name.lower() for name in (app.bundle_id, app.name, app.named))
+
+        whole = tuple(snap for snap in live if needle and needle in names(snap))
+        return whole or tuple(
+            snap
+            for snap in live
+            if any(needle in text for text in (*names(snap), snap.app.window_title.lower()))
+        )
+
     def last_read(self, app: AppRef, *, session_key: str) -> str | None:
         """The key of the window of *app* that this session read last, also once that window's
         snapshot was dropped, or ``None``."""

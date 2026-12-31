@@ -938,7 +938,9 @@ Kiro Crew installs no second app for it: a release candidate of 0.17.0 also held
   A new chat starts with Claude Sonnet 5.6, low effort and the approval mode
   **Approve for me**: the engine judges each step, such as a click, a command or a file change.
   What it finds safe runs without a card, what it is unsure of asks you, and what it finds
-  unsafe is refused. That also holds for what you say in hands-free voice, and for what
+  unsafe is refused. A click on a button such as **Send**, **Delete** or **Pay now**, and Return
+  in a message field, ask you in any case. Kiro Crew goes by the button's name, so an unusual name,
+  or a button with none, can run without asking. That also holds for what you say in hands-free voice, and for what
   somebody else says near the microphone. To be asked before the agent clicks, types or changes
   a file, and before a command that does more than look something up, open the chat in the
   dashboard and pick **Normal** under the message box; the model and the effort are there too.

@@ -6479,6 +6479,10 @@ YOLO, no card turn). The picker shows the pick itself (`approve_for_me.picker_sh
 the same check less who sent the running turn), so a job's or a card's turn, which asks as
 Normal does, does not make it read Normal. Anything else is the usual card. Each such approval gets an SEL
 row (`reason=approve_for_me`, `by=<classifier|preset>`, `crew_gate=ran`).
+In such a chat a Computer Use call that sends, deletes, pays or the like is left to the card,
+whatever the engine found and whatever grant names the tool (`computer_card.asks_first`): the
+engine judges a click by its number, and Crew knows the control's own name ("What a press
+commits" in [computer-use](computer-use.md)). Trust and YOLO ask for none.
 The `approval_modes` policy decides `approve_for_me` by edition
 (`approval_mode_policy._ceiling_permits_approve_for_me`): an `oss` build permits it
 unless the installed rule refuses it (an `allow` list that omits it, a deny list that
